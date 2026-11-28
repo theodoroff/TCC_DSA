@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b6e69">
+<title>gridT · Técnico</title>
+<style>
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f0f2f5; --line: #e1e4e9;
+  --text: #16191f; --muted: #5d6573; --accent: #0b6e69; --accent-ink: #ffffff; --accent-soft: #e3f2f1;
+  --warn: #9a5b00; --warn-soft: #fdf1dc; --bad: #b42318; --bad-soft: #fde8e6;
+  --good: #1a7f37; --good-soft: #e3f4e8; --info: #1f5fbf; --info-soft: #e4edfb;
+  --radius: 12px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --surface: #171a20; --surface-2: #1e222a; --line: #2a2f39;
+    --text: #e8eaee; --muted: #9aa3b2; --accent: #3fb8af; --accent-ink: #0b1514; --accent-soft: #15302e;
+    --warn: #f0b35a; --warn-soft: #33270f; --bad: #f2867c; --bad-soft: #3a1714;
+    --good: #6fd08c; --good-soft: #13301c; --info: #8cb4f5; --info-soft: #172640; --shadow: none;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; line-height: 1.25; } h2 { font-size: 20px; } h3 { font-size: 16px; }
+.muted { color: var(--muted); } .small { font-size: 14px; } .hidden { display: none !important; }
+.wrap { max-width: 560px; margin: 0 auto; padding: 16px 16px calc(88px + env(safe-area-inset-bottom)); }
+
+/* Topo */
+.top { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; padding-top: env(safe-area-inset-top); }
+.top-in { max-width: 560px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 12px; }
+.brand { font-weight: 700; font-size: 20px; letter-spacing: -.02em; } .brand b { color: var(--accent); }
+.disp { margin-left: auto; display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 999px; padding: 6px 8px 6px 14px; background: var(--surface); cursor: pointer; }
+.disp .dot { width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; transition: background .15s; }
+.disp .dot::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+.disp[aria-pressed="true"] .dot { background: var(--good); }
+.disp[aria-pressed="true"] .dot::after { left: 21px; }
+
+/* Navegação inferior */
+.nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--line); display: flex; z-index: 5; padding-bottom: env(safe-area-inset-bottom); }
+.nav button { flex: 1; border: 0; background: none; padding: 12px 4px 10px; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; position: relative; }
+.nav button[aria-selected="true"] { color: var(--accent); }
+.nav button[aria-selected="true"]::before { content: ""; position: absolute; top: 0; left: 30%; right: 30%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.nav .count { display: inline-block; min-width: 20px; padding: 0 6px; margin-left: 4px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 12px; line-height: 20px; }
+
+/* Componentes */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; margin-bottom: 12px; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px 16px; cursor: pointer; font-weight: 600; min-height: 48px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.block { width: 100%; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btns { display: flex; gap: 8px; margin-top: 12px; } .btns .btn { flex: 1; }
+label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+input, select, textarea { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 12px; min-height: 48px; }
+input:focus, textarea:focus, select:focus, .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field { margin-bottom: 14px; }
+.badge { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.b-warn { background: var(--warn-soft); color: var(--warn); } .b-good { background: var(--good-soft); color: var(--good); }
+.b-bad { background: var(--bad-soft); color: var(--bad); } .b-info { background: var(--info-soft); color: var(--info); }
+.b-accent { background: var(--accent-soft); color: var(--accent); }
+.alert { border-radius: 10px; padding: 12px; font-size: 15px; margin-bottom: 12px; }
+.alert.err { background: var(--bad-soft); color: var(--bad); } .alert.warn { background: var(--warn-soft); color: var(--warn); }
+.alert.ok { background: var(--good-soft); color: var(--good); } .alert.info { background: var(--info-soft); color: var(--info); }
+.empty { text-align: center; padding: 48px 16px; color: var(--muted); }
+.ganho { font-size: 28px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom)); max-width: 528px; margin: 0 auto; z-index: 20; box-shadow: 0 4px 16px rgba(0,0,0,.18); }
+
+/* Serviço em andamento */
+.voltar { border: 0; background: none; color: var(--accent); font-weight: 600; padding: 4px 0 12px; cursor: pointer; }
+.passo { display: grid; grid-template-columns: 32px 1fr; gap: 12px; }
+.passo .n { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; background: var(--surface-2); color: var(--muted); }
+.passo.feito .n { background: var(--good); color: #fff; }
+.passo.atual .n { background: var(--accent); color: var(--accent-ink); }
+.fotos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.fotos img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
+a.btn { color: inherit; display: flex; align-items: center; justify-content: center; }
+.camera { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.otp-in { font-size: 28px; letter-spacing: .4em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+dl.kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 8px 0 0; font-size: 15px; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.hist { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 10px; }
+
+.login { max-width: 400px; margin: 12vh auto; padding: 0 16px; }
+.login .brand { font-size: 30px; text-align: center; }
+</style>
+</head>
+<body>
+
+<section id="v-login" class="login hidden">
+  <div class="brand">grid<b>T</b></div>
+  <p class="muted" style="text-align:center;margin:0 0 24px">App do técnico</p>
+  <form id="f-login" class="card">
+    <div id="login-erro" class="alert err hidden" role="alert"></div>
+    <div class="field"><label for="l-email">E-mail</label><input id="l-email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="l-senha">Senha</label><input id="l-senha" type="password" autocomplete="current-password" required></div>
+    <button class="btn primary block">Entrar</button>
+  </form>
+</section>
+
+<div id="v-app" class="hidden">
+  <header class="top">
+    <div class="top-in">
+      <div class="brand">grid<b>T</b></div>
+      <button class="disp" id="b-disp" aria-pressed="false"><span id="disp-txt" class="small">Indisponível</span><span class="dot"></span></button>
+    </div>
+  </header>
+  <main class="wrap" id="conteudo"></main>
+  <nav class="nav" role="tablist">
+    <button role="tab" data-tab="ofertas">Ofertas<span id="n-ofertas" class="count hidden"></span></button>
+    <button role="tab" data-tab="servicos">Serviços</button>
+    <button role="tab" data-tab="perfil">Perfil</button>
+  </nav>
+</div>
+<div id="toast" class="toast alert hidden" role="status"></div>
+<input type="file" id="camera" accept="image/*" capture="environment" class="hidden">
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const brl = (c) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const dt = (iso, opts = { dateStyle: "short", timeStyle: "short" }) => iso ? new Date(/Z|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z").toLocaleString("pt-BR", { ...opts, timeZone: "America/Sao_Paulo" }) : "—";
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+const URG = { EMERGENCIAL: ["Emergencial", "b-bad"], MESMO_DIA: ["Mesmo dia", "b-warn"], AGENDADO: ["Agendado", ""] };
+const CAT = { HVAC: "Climatização", ELETRICA: "Elétrica", SDAI: "Incêndio", CFTV: "CFTV", BMS: "Automação" };
+const ST = { ATRIBUIDO: ["A caminho", "b-info"], EM_ATENDIMENTO: ["Em atendimento", "b-accent"], CONCLUIDO: ["Concluído", "b-good"], CANCELADO: ["Cancelado", ""] };
+const LIMITE_GALERIA_MS = 5 * 60 * 1000;
+
+const S = { token: store.get("gridt.tec.token"), eu: null, tecnico: null, ofertas: [], servicos: [], aba: "ofertas", aberto: null, fotoTipo: null, timers: [], thumbs: {} };
+
+async function api(path, opts = {}) {
+  const headers = opts.raw ? { "Content-Type": opts.raw.type || "image/jpeg" } : { "Content-Type": "application/json" };
+  if (S.token) headers.Authorization = `Bearer ${S.token}`;
+  const r = await fetch(path, { method: opts.method || "GET", headers, body: opts.raw || (opts.body ? JSON.stringify(opts.body) : undefined) });
+  if (r.status === 401 && S.token) { sair(); throw new Error("Sessão expirada. Entre novamente."); }
+  if (r.status === 204) return null;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const d = data.detail; throw new Error(Array.isArray(d) ? d.map((e) => e.msg).join("; ") : d || `Erro ${r.status}`); }
+  return data;
+}
+
+function toast(msg, tipo = "ok", ms = 4500) {
+  const el = $("#toast");
+  el.className = `toast alert ${tipo}`; el.textContent = msg;
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add("hidden"), ms);
+}
+
+function posicao() {
+  return new Promise((ok, falha) => {
+    if (!navigator.geolocation) return falha(new Error("Este aparelho não fornece localização."));
+    navigator.geolocation.getCurrentPosition(
+      (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude, precisao: p.coords.accuracy }),
+      () => falha(new Error("Ative a localização (GPS) e permita o acesso para continuar.")),
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 20000 });
+  });
+}
+
+// ---------- Sessão ----------
+$("#f-login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const erro = $("#login-erro"); erro.classList.add("hidden");
+  try {
+    const r = await api("/auth/login", { method: "POST", body: { email: $("#l-email").value, senha: $("#l-senha").value } });
+    if (r.usuario.papel !== "TECNICO") throw new Error("Este app é para técnicos. Clientes usam o portal.");
+    S.token = r.token; store.set("gridt.tec.token", r.token);
+    await iniciar();
+  } catch (err) { erro.textContent = err.message; erro.classList.remove("hidden"); }
+});
+
+function sair() {
+  if (S.token) fetch("/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
+  S.token = null; store.set("gridt.tec.token", null);
+  S.timers.forEach(clearInterval); S.timers = [];
+  $("#v-app").classList.add("hidden"); $("#v-login").classList.remove("hidden");
+}
+
+async function iniciar() {
+  try {
+    S.eu = await api("/auth/eu");
+    if (S.eu.papel !== "TECNICO") return sair();
+  } catch { return sair(); }
+  $("#v-login").classList.add("hidden"); $("#v-app").classList.remove("hidden");
+  const [tec] = await Promise.all([api(`/tecnicos/${S.eu.tecnico_id}`), carregarOfertas(), carregarServicos()]);
+  S.tecnico = tec; S.disponivel = tec.disponivel; pintarDisp();
+  ir(S.servicos.some((c) => ["ATRIBUIDO", "EM_ATENDIMENTO"].includes(c.status)) ? "servicos" : "ofertas");
+  S.timers.forEach(clearInterval);
+  S.timers = [
+    setInterval(() => { if (!document.hidden) carregarOfertas().then(() => S.aba === "ofertas" && !S.aberto && render()); }, 20000),
+    setInterval(() => { if (!document.hidden && S.disponivel) enviarPresenca(true).catch(() => {}); }, 60000),
+  ];
+}
+
+// ---------- Disponibilidade ----------
+async function enviarPresenca(disponivel) {
+  let p;
+  try { p = await posicao(); }
+  catch (e) {
+    // Ficar indisponível não depende do GPS: usa a última posição conhecida.
+    if (disponivel || S.tecnico?.lat == null) throw e;
+    p = { lat: S.tecnico.lat, lng: S.tecnico.lng };
+  }
+  const t = await api(`/tecnicos/${S.eu.tecnico_id}/presenca`, { method: "PUT", body: { disponivel, lat: p.lat, lng: p.lng } });
+  S.tecnico = t; S.disponivel = t.disponivel; pintarDisp();
+}
+function pintarDisp() {
+  $("#b-disp").setAttribute("aria-pressed", !!S.disponivel);
+  $("#disp-txt").textContent = S.disponivel ? "Disponível" : "Indisponível";
+}
+$("#b-disp").addEventListener("click", async () => {
+  const quer = !S.disponivel;
+  try {
+    await enviarPresenca(quer);
+    toast(quer ? "Você está recebendo chamados da sua região." : "Você não receberá novos chamados.", quer ? "ok" : "info");
+    if (quer) { await carregarOfertas(); if (S.aba === "ofertas") render(); }
+  } catch (e) { toast(e.message, "err"); }
+});
+
+// ---------- Navegação ----------
+$$(".nav button").forEach((b) => b.addEventListener("click", () => ir(b.dataset.tab)));
+function ir(aba) {
+  S.aba = aba; S.aberto = null;
+  $$(".nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === aba));
+  ({ ofertas: carregarOfertas, servicos: carregarServicos, perfil: async () => {} })[aba]().then(render).catch((e) => toast(e.message, "err"));
+  window.scrollTo(0, 0);
+}
+function render() {
+  if (S.aberto) return renderServico();
+  ({ ofertas: renderOfertas, servicos: renderServicos, perfil: renderPerfil })[S.aba]();
+}
+
+// ---------- Ofertas ----------
+async function carregarOfertas() {
+  const antes = new Set(S.ofertas.map((c) => c.id));
+  S.ofertas = await api(`/tecnicos/${S.eu.tecnico_id}/ofertas`);
+  const novas = S.ofertas.filter((c) => !antes.has(c.id));
+  if (antes.size && novas.length) { toast(`Novo chamado: ${novas[0].ativo.descricao}`, "info"); navigator.vibrate?.(200); }
+  const n = $("#n-ofertas"); n.textContent = S.ofertas.length; n.classList.toggle("hidden", !S.ofertas.length);
+}
+
+function minhaDistancia(c) {
+  const o = c.ofertas.find((x) => x.tecnico_id === S.eu.tecnico_id);
+  return o ? `${o.distancia_km.toLocaleString("pt-BR")} km` : "";
+}
+
+function renderOfertas() {
+  const el = $("#conteudo");
+  const aviso = S.disponivel ? "" : `<div class="alert warn">Você está indisponível. Ative no topo para receber chamados perto de você.</div>`;
+  el.innerHTML = `<h2 style="margin-bottom:12px">Chamados para você</h2>${aviso}` + (S.ofertas.length ? S.ofertas.map((c) => `
+    <article class="card">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:start">
+        <div><h3>${esc(c.ativo.descricao)}</h3><div class="small muted">${esc(c.ativo.filial)} · ${minhaDistancia(c)}</div></div>
+        ${c.garantia_de_id ? `<span class="badge b-accent">Garantia</span>` : ""}
+      </div>
+      <div class="meta"><span class="badge ${URG[c.urgencia][1]}">${URG[c.urgencia][0]}</span><span class="badge">${CAT[c.ativo.categoria]}</span>
+        ${c.nivel_contingencia === 1 ? `<span class="badge b-good">Bônus de raio ampliado</span>` : ""}</div>
+      <p style="margin:8px 0;white-space:pre-wrap">${esc(c.descricao)}</p>
+      ${c.garantia_de_id ? `<p class="small muted">Retorno de garantia: sem cobrança ao cliente. Se o serviço original não foi seu, você recebe a retenção do técnico anterior.</p>`
+        : `<div class="small muted">Você recebe</div><div class="ganho">${brl(c.repasse_estimado_centavos)}</div>
+           <div class="small muted">${brl(c.repasse_estimado_centavos - c.retencao_estimada_centavos)} na conclusão · ${brl(c.retencao_estimada_centavos)} após 90 dias de garantia</div>`}
+      <div class="btns">
+        <button class="btn" data-recusar="${c.id}">Recusar</button>
+        <button class="btn primary" data-aceitar="${c.id}">Aceitar</button>
+      </div>
+    </article>`).join("") : `<div class="empty">Nenhum chamado no momento.<br><span class="small">Os chamados aparecem aqui assim que um cliente da sua região abrir.</span></div>`)
+    + `<p class="small muted" style="text-align:center">Recusar não afeta sua avaliação nem a prioridade de novos chamados.</p>`;
+  $$("[data-aceitar]").forEach((b) => b.addEventListener("click", () => aceitar(+b.dataset.aceitar, b)));
+  $$("[data-recusar]").forEach((b) => b.addEventListener("click", () => recusar(+b.dataset.recusar, b)));
+}
+
+async function aceitar(id, b) {
+  b.disabled = true;
+  try {
+    await api(`/chamados/${id}/aceitar`, { method: "POST" });
+    toast("Chamado aceito. Vá até o local e faça o check-in ao chegar.");
+    await carregarServicos(); await carregarOfertas();
+    S.aba = "servicos"; $$(".nav button").forEach((x) => x.setAttribute("aria-selected", x.dataset.tab === "servicos"));
+    abrir(id);
+  } catch (e) { toast(e.message, "err"); await carregarOfertas(); render(); }
+}
+async function recusar(id, b) {
+  b.disabled = true;
+  try { await api(`/chamados/${id}/recusar`, { method: "POST" }); await carregarOfertas(); render(); }
+  catch (e) { toast(e.message, "err"); b.disabled = false; }
+}
+
+// ---------- Serviços ----------
+async function carregarServicos() {
+  [S.servicos, S.notas] = await Promise.all([
+    api(`/tecnicos/${S.eu.tecnico_id}/chamados`), api(`/tecnicos/${S.eu.tecnico_id}/notas`)]);
+}
+
+const EMISSOR_NACIONAL = "https://www.nfse.gov.br/EmissorNacional";
+const cnpjFmt = (c) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+
+function blocoNotas() {
+  const pend = (S.notas || []).filter((n) => n.status === "AGUARDANDO_EMISSAO");
+  if (!pend.length) return "";
+  const copiar = (rotulo, valor) => `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0">
+      <span><span class="small muted">${rotulo}</span><br><strong>${esc(valor)}</strong></span>
+      <button type="button" class="btn" style="min-height:36px;padding:6px 10px" data-copiar="${esc(valor)}">Copiar</button></div>`;
+  return `<h2 style="margin-bottom:8px">Notas para emitir</h2>
+    <p class="small muted" style="margin:0 0 12px">O cliente já pagou. Emita a NFS-e no Emissor Nacional e informe o número aqui: a retenção da garantia só é liberada depois disso.</p>
+    ${pend.map((n) => `<form class="card" data-nota="${n.id}">
+      ${copiar("Tomador", n.tomador.razao_social)}
+      ${copiar("CNPJ do tomador", cnpjFmt(n.tomador.cnpj))}
+      ${copiar("Valor do serviço", (n.valor_centavos / 100).toFixed(2).replace(".", ","))}
+      ${copiar("Código do serviço (LC 116)", n.codigo_servico_sugerido)}
+      ${copiar("Descrição", n.descricao)}
+      <a class="btn block" style="margin:8px 0 12px" href="${EMISSOR_NACIONAL}" target="_blank" rel="noopener">Abrir o Emissor Nacional</a>
+      <div class="field"><label for="nn-${n.id}">Número da nota emitida</label><input id="nn-${n.id}" inputmode="numeric" required></div>
+      <div class="field"><label for="nc-${n.id}">Chave de acesso (opcional, 50 dígitos)</label><input id="nc-${n.id}" inputmode="numeric" maxlength="50" pattern="[0-9]{50}"></div>
+      <button class="btn primary block">Informar nota</button>
+    </form>`).join("")}`;
+}
+
+function ligarNotas() {
+  $$("[data-copiar]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copiar); toast("Copiado.", "info", 1500); }
+    catch { toast("Não foi possível copiar. Selecione o texto.", "warn"); }
+  }));
+  $$("form[data-nota]").forEach((f) => f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = f.dataset.nota, b = f.querySelector("button.primary"); b.disabled = true;
+    try {
+      const chave = $(`#nc-${id}`).value.trim();
+      await api(`/notas/${id}/informar`, { method: "POST", body: { numero: $(`#nn-${id}`).value.trim(), chave_acesso: chave || null } });
+      toast("Nota informada. Obrigado!");
+      await carregarServicos(); renderServicos();
+    } catch (err) { toast(err.message, "err", 6000); b.disabled = false; }
+  }));
+}
+
+function renderServicos() {
+  const ativos = S.servicos.filter((c) => ["ATRIBUIDO", "EM_ATENDIMENTO"].includes(c.status));
+  const feitos = S.servicos.filter((c) => !["ATRIBUIDO", "EM_ATENDIMENTO"].includes(c.status));
+  const item = (c) => `
+    <button class="card" style="width:100%;text-align:left;cursor:pointer" data-abrir="${c.id}">
+      <div style="display:flex;justify-content:space-between;gap:8px"><strong>${esc(c.ativo.descricao)}</strong><span class="badge ${ST[c.status][1]}">${ST[c.status][0]}</span></div>
+      <div class="small muted">${esc(c.ativo.filial)} · OS #${c.id} · ${dt(c.concluido_em || c.atribuido_em)}</div>
+      ${c.status === "CONCLUIDO" ? `<div class="small" style="margin-top:4px">${brl(c.repasse_estimado_centavos)}</div>` : ""}
+    </button>`;
+  $("#conteudo").innerHTML = blocoNotas() + `<h2 style="margin:${(S.notas || []).some((n) => n.status === "AGUARDANDO_EMISSAO") ? "24px" : "0"} 0 12px">Em andamento</h2>` +
+    (ativos.length ? ativos.map(item).join("") : `<div class="card empty" style="padding:24px">Nenhum serviço em andamento.</div>`) +
+    (feitos.length ? `<h2 style="margin:24px 0 12px">Histórico</h2>` + feitos.map(item).join("") : "");
+  $$("[data-abrir]").forEach((b) => b.addEventListener("click", () => abrir(+b.dataset.abrir)));
+  ligarNotas();
+}
+
+function abrir(id) { S.aberto = id; renderServico(); window.scrollTo(0, 0); }
+
+function passo(n, estado, titulo, corpo) {
+  return `<div class="card passo ${estado}"><div class="n">${estado === "feito" ? "✓" : n}</div><div><h3>${titulo}</h3>${corpo}</div></div>`;
+}
+
+function renderServico() {
+  const c = S.servicos.find((x) => x.id === S.aberto);
+  if (!c) { S.aberto = null; return renderServicos(); }
+  const a = c.ativo;
+  const mapa = `https://www.google.com/maps/dir/?api=1&destination=${a.lat},${a.lng}`;
+  const antes = c.evidencias.filter((e) => e.tipo === "ANTES"), depois = c.evidencias.filter((e) => e.tipo === "DEPOIS");
+  const emAtend = c.status === "EM_ATENDIMENTO", concluido = c.status === "CONCLUIDO";
+  const est = (feito, atual) => feito ? "feito" : atual ? "atual" : "";
+  const fotos = (lista, tipo) => `
+    <div class="fotos">${lista.map((e) => `<img data-ev="${e.id}" alt="Foto ${tipo === "ANTES" ? "antes" : "depois"} às ${dt(e.capturada_em, { timeStyle: "short" })}">`).join("")}</div>
+    ${emAtend ? `<button class="btn block camera" data-foto="${tipo}">${lista.length ? "Tirar outra foto" : "Abrir câmera"}</button>` : ""}`;
+
+  $("#conteudo").innerHTML = `
+    <button class="voltar" id="b-voltar">← Serviços</button>
+    <div class="card">
+      <div class="small muted">OS #${c.id}${c.garantia_de_id ? ` · garantia do #${c.garantia_de_id}` : ""}</div>
+      <h2>${esc(a.descricao)}</h2>
+      <div class="meta"><span class="badge ${ST[c.status][1]}">${ST[c.status][0]}</span><span class="badge ${URG[c.urgencia][1]}">${URG[c.urgencia][0]}</span><span class="badge">${CAT[a.categoria]}</span></div>
+      <p style="margin:8px 0;white-space:pre-wrap">${esc(c.descricao)}</p>
+      <dl class="kv"><dt>Local</dt><dd>${esc(a.filial)}</dd>${c.garantia_de_id ? "" : `<dt>Você recebe</dt><dd><strong>${brl(c.repasse_estimado_centavos)}</strong></dd>`}</dl>
+      <div class="btns"><a class="btn" style="text-align:center;text-decoration:none" href="${mapa}" target="_blank" rel="noopener">Abrir no mapa</a>
+        <button class="btn" id="b-hist">Histórico do equipamento</button></div>
+      <div id="hist"></div>
+    </div>
+    ${concluido ? `
+      <div class="card">
+        <div class="alert ok" style="margin:0 0 12px">Serviço concluído em ${dt(c.concluido_em)}.</div>
+        <dl class="kv">
+          <dt>Pago na conclusão</dt><dd>${brl(c.pagamento?.repasse_imediato ?? 0)}</dd>
+          <dt>Retido (garantia)</dt><dd>${brl(c.pagamento?.retencao_escrow ?? 0)}</dd>
+          ${c.pagamento?.retencao_escrow ? `<dt>Liberação</dt><dd>${dt(c.pagamento.liberacao_escrow_em, { dateStyle: "short" })}</dd>` : ""}
+        </dl>
+        <div class="fotos">${c.evidencias.map((e) => `<img data-ev="${e.id}" alt="Foto ${e.tipo === "ANTES" ? "antes" : "depois"}">`).join("")}</div>
+        <p class="small" style="white-space:pre-wrap"><strong>Laudo:</strong> ${esc(c.laudo)}</p>
+        ${c.pecas.length ? `<p class="small"><strong>Peças:</strong> ${c.pecas.map(esc).join(", ")}</p>` : ""}
+      </div>` : c.status === "CANCELADO" ? `<div class="alert warn">O cliente cancelou este chamado.</div>` : `
+      ${passo(1, est(!!c.checkin_em, !c.checkin_em), "Chegar ao local",
+        c.checkin_em ? `<p class="small muted">Check-in às ${dt(c.checkin_em, { timeStyle: "short" })}.</p>`
+          : `<p class="small muted">Use o check-in quando estiver no local (até 300 m do equipamento).</p><button class="btn primary block" id="b-checkin">Cheguei: fazer check-in</button>`)}
+      ${passo(2, est(antes.length > 0, emAtend && !antes.length), "Fotos de antes", `<p class="small muted">Mostre o problema. A foto sai com data, hora e GPS.</p>${fotos(antes, "ANTES")}`)}
+      ${passo(3, est(depois.length > 0, emAtend && antes.length && !depois.length), "Fotos de depois", `<p class="small muted">Mostre o serviço pronto.</p>${fotos(depois, "DEPOIS")}`)}
+      ${passo(4, "", "Concluir com o cliente", emAtend ? `
+        <form id="f-concluir" style="margin-top:8px">
+          <div class="field"><label for="c-laudo">Laudo técnico</label><textarea id="c-laudo" rows="4" required placeholder="O que foi encontrado e o que foi feito.">${esc(store.get("gridt.laudo." + c.id) || "")}</textarea></div>
+          <div class="field"><label for="c-pecas">Peças trocadas</label><input id="c-pecas" placeholder="Separe por vírgula. Ex.: Capacitor 35uF, Filtro" value="${esc(store.get("gridt.pecas." + c.id) || "")}"></div>
+          <div class="field"><label for="c-otp">Código do cliente</label><input id="c-otp" class="otp-in" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required placeholder="000000">
+            <div class="small muted" style="margin-top:4px">Peça ao responsável o código de 6 dígitos que aparece no portal dele.</div></div>
+          <button class="btn primary block" id="b-concluir" ${antes.length && depois.length ? "" : "disabled"}>Concluir serviço</button>
+          ${antes.length && depois.length ? "" : `<p class="small muted" style="margin:6px 0 0">Envie as fotos de antes e de depois para liberar.</p>`}
+        </form>` : `<p class="small muted">Disponível após o check-in.</p>`)}`}`;
+
+  $("#b-voltar").addEventListener("click", () => { S.aberto = null; renderServicos(); });
+  $("#b-hist").addEventListener("click", () => historico(c));
+  $("#b-checkin")?.addEventListener("click", (e) => checkin(c, e.target));
+  $$("[data-foto]").forEach((b) => b.addEventListener("click", () => { S.fotoTipo = b.dataset.foto; $("#camera").value = ""; $("#camera").click(); }));
+  $("#c-laudo")?.addEventListener("input", (e) => store.set("gridt.laudo." + c.id, e.target.value));
+  $("#c-pecas")?.addEventListener("input", (e) => store.set("gridt.pecas." + c.id, e.target.value));
+  $("#f-concluir")?.addEventListener("submit", (e) => { e.preventDefault(); concluir(c); });
+  carregarMiniaturas();
+}
+
+async function carregarMiniaturas() {
+  for (const img of $$("img[data-ev]")) {
+    const id = img.dataset.ev;
+    if (!S.thumbs[id]) {
+      try {
+        const r = await fetch(`/evidencias/${id}/foto`, { headers: { Authorization: `Bearer ${S.token}` } });
+        if (!r.ok) continue;
+        S.thumbs[id] = URL.createObjectURL(await r.blob());
+      } catch { continue; }
+    }
+    img.src = S.thumbs[id];
+  }
+}
+
+async function checkin(c, b) {
+  b.disabled = true; b.textContent = "Obtendo localização…";
+  try {
+    const p = await posicao();
+    await api(`/chamados/${c.id}/checkin`, { method: "POST", body: { lat: p.lat, lng: p.lng } });
+    toast("Check-in feito. Comece pelas fotos de antes.");
+    await carregarServicos(); renderServico();
+  } catch (e) { toast(e.message, "err"); b.disabled = false; b.textContent = "Cheguei: fazer check-in"; }
+}
+
+async function historico(c) {
+  const el = $("#hist");
+  try {
+    const h = await api(`/ativos/qr/${encodeURIComponent(c.ativo.codigo_qr)}`);
+    const anteriores = h.intervencoes.filter((i) => i.id !== c.id && i.status === "CONCLUIDO");
+    el.innerHTML = anteriores.length ? anteriores.map((i) => `
+      <div class="hist"><div class="small muted">${dt(i.concluido_em, { dateStyle: "short" })} · OS #${i.id}${i.garantia_de_id ? " · garantia" : ""}</div>
+        <div style="white-space:pre-wrap">${esc(i.laudo || i.descricao)}</div>
+        ${i.pecas.length ? `<div class="small"><strong>Peças:</strong> ${i.pecas.map(esc).join(", ")}</div>` : ""}</div>`).join("")
+      : `<p class="small muted hist">Primeira intervenção registrada neste equipamento.</p>`;
+  } catch (e) { el.innerHTML = `<div class="alert err" style="margin-top:12px">${esc(e.message)}</div>`; }
+}
+
+// ---------- Foto com marca d'água ----------
+$("#camera").addEventListener("change", async (e) => {
+  const arquivo = e.target.files[0];
+  const c = S.servicos.find((x) => x.id === S.aberto);
+  if (!arquivo || !c) return;
+  if (Date.now() - arquivo.lastModified > LIMITE_GALERIA_MS) {
+    return toast("Essa foto não é de agora. Tire a foto pela câmera, no local.", "err", 6000);
+  }
+  toast("Enviando foto…", "info", 60000);
+  try {
+    const [p, imagem] = await Promise.all([posicao(), createImageBitmap(arquivo)]);
+    const agora = new Date();
+    const blob = await marcarDagua(imagem, c, S.fotoTipo, agora, p);
+    const q = new URLSearchParams({ tipo: S.fotoTipo, lat: p.lat, lng: p.lng, capturada_em: agora.toISOString() });
+    await api(`/chamados/${c.id}/evidencias/foto?${q}`, { method: "POST", raw: blob });
+    toast(S.fotoTipo === "ANTES" ? "Foto de antes registrada." : "Foto de depois registrada.");
+    await carregarServicos(); renderServico();
+  } catch (err) { toast(err.message, "err", 6000); }
+});
+
+async function marcarDagua(imagem, c, tipo, quando, p) {
+  const MAX = 1600, escala = Math.min(1, MAX / Math.max(imagem.width, imagem.height));
+  const w = Math.round(imagem.width * escala), h = Math.round(imagem.height * escala);
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d");
+  ctx.drawImage(imagem, 0, 0, w, h);
+  const fs = Math.max(14, Math.round(w / 45)), faixa = Math.round(fs * 3.4);
+  ctx.fillStyle = "rgba(0,0,0,.62)"; ctx.fillRect(0, h - faixa, w, faixa);
+  ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+  ctx.font = `700 ${fs}px system-ui, sans-serif`;
+  ctx.fillText(`gridT · OS #${c.id} · ${tipo === "ANTES" ? "ANTES" : "DEPOIS"} · ${c.ativo.descricao}`.slice(0, 90), fs * .8, h - faixa + faixa * .32);
+  ctx.font = `${Math.round(fs * .85)}px system-ui, sans-serif`;
+  const data = quando.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  ctx.fillText(`${data} · GPS ${p.lat.toFixed(5)}, ${p.lng.toFixed(5)} (±${Math.round(p.precisao)} m) · ${S.eu.nome}`.slice(0, 110), fs * .8, h - faixa + faixa * .72);
+  return new Promise((ok, falha) => cv.toBlob((b) => b ? ok(b) : falha(new Error("Não foi possível processar a foto.")), "image/jpeg", 0.82));
+}
+
+async function concluir(c) {
+  const b = $("#b-concluir"); b.disabled = true;
+  try {
+    const pecas = $("#c-pecas").value.split(",").map((x) => x.trim()).filter(Boolean);
+    const r = await api(`/chamados/${c.id}/concluir`, { method: "POST", body: { otp: $("#c-otp").value.trim(), laudo: $("#c-laudo").value.trim(), pecas } });
+    store.set("gridt.laudo." + c.id, null); store.set("gridt.pecas." + c.id, null);
+    toast(`Serviço concluído. ${brl(r.pagamento.repasse_imediato)} a receber agora.`, "ok", 7000);
+    await carregarServicos(); renderServico();
+  } catch (e) { toast(e.message, "err", 6000); b.disabled = false; }
+}
+
+// ---------- Perfil ----------
+async function renderPerfil() {
+  const el = $("#conteudo");
+  el.innerHTML = `<h2 style="margin-bottom:12px">${esc(S.eu.nome)}</h2><p class="muted">Carregando…</p>`;
+  try {
+    const [comp, certs] = await Promise.all([
+      api(`/tecnicos/${S.eu.tecnico_id}/compliance`), api(`/tecnicos/${S.eu.tecnico_id}/certificacoes`)]);
+    const hoje = new Date().toISOString().slice(0, 10);
+    const ganhos = S.servicos.filter((c) => c.status === "CONCLUIDO").reduce((t, c) => t + (c.pagamento?.repasse_tecnico ?? 0), 0);
+    el.innerHTML = `
+      <h2>${esc(S.eu.nome)}</h2><p class="small muted" style="margin:0 0 16px">${esc(S.eu.email)}</p>
+      <div class="card"><div class="small muted">Recebido em serviços concluídos</div><div class="ganho">${brl(ganhos)}</div></div>
+      <h3 style="margin:20px 0 8px">Conta de recebimento</h3>
+      ${S.tecnico?.carteira_id
+        ? `<div class="card"><span class="badge b-good">Ativa</span><p class="small muted" style="margin:8px 0 0">Seus pagamentos caem automaticamente nesta conta a cada serviço pago pelo cliente.</p></div>`
+        : `<form id="f-conta" class="card">
+            <p class="small muted" style="margin:0 0 12px">Abrimos uma conta digital no seu CNPJ para receber cada serviço direto, sem esperar repasse. Você recebe o acesso por e-mail.</p>
+            <div class="field"><label for="co-tipo">Tipo de empresa</label><select id="co-tipo"><option value="MEI">MEI</option><option value="LIMITED">Ltda / SLU</option><option value="INDIVIDUAL">Empresário individual</option></select></div>
+            <div class="field"><label for="co-cel">Celular</label><input id="co-cel" type="tel" inputmode="tel" required placeholder="11 99999-0000"></div>
+            <div class="field"><label for="co-fat">Faturamento mensal aproximado (R$)</label><input id="co-fat" type="number" min="1" step="any" inputmode="numeric" required></div>
+            <div class="field"><label for="co-cep">CEP</label><input id="co-cep" inputmode="numeric" required placeholder="01310-100"></div>
+            <div class="field"><label for="co-end">Endereço</label><input id="co-end" required></div>
+            <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px">
+              <div class="field"><label for="co-num">Número</label><input id="co-num" required></div>
+              <div class="field"><label for="co-bai">Bairro</label><input id="co-bai" required></div>
+            </div>
+            <button class="btn primary block">Abrir conta de recebimento</button>
+          </form>`}
+      <h3 style="margin:20px 0 8px">Homologação</h3>
+      ${comp.map((x) => `<div class="card">
+        <div style="display:flex;justify-content:space-between;gap:8px"><strong>${CAT[x.categoria]}</strong>
+          <span class="badge ${x.homologado ? "b-good" : "b-warn"}">${x.homologado ? "Homologado" : "Pendente"}</span></div>
+        ${x.pendencias.length ? `<ul class="small" style="margin:8px 0 0;padding-left:18px">${x.pendencias.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>` : `<div class="small muted">Você recebe chamados desta categoria.</div>`}
+      </div>`).join("")}
+      <h3 style="margin:20px 0 8px">Certificações</h3>
+      <div class="card">${certs.length ? certs.map((x) => `
+        <div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0">
+          <span><strong>${esc(x.tipo)}</strong> <span class="small muted">nº ${esc(x.numero)}</span></span>
+          <span class="badge ${x.validade < hoje ? "b-bad" : ""}">${x.validade < hoje ? "Vencida" : "Até"} ${dt(x.validade + "T12:00:00Z", { dateStyle: "short" })}</span></div>`).join("") : `<p class="muted" style="margin:0">Nenhuma certificação cadastrada.</p>`}</div>
+      <form id="f-cert" class="card">
+        <h3 style="margin-bottom:12px">Adicionar certificação</h3>
+        <div class="field"><label for="ce-tipo">Tipo</label><select id="ce-tipo"><option value="NR10">NR-10 (eletricidade)</option><option value="NR35">NR-35 (trabalho em altura)</option><option value="CFT">CFT (registro técnico)</option><option value="CREA">CREA</option></select></div>
+        <div class="field"><label for="ce-num">Número do certificado ou registro</label><input id="ce-num" required></div>
+        <div class="field"><label for="ce-val">Válido até</label><input id="ce-val" type="date" required min="${hoje}"></div>
+        <button class="btn primary block">Salvar</button>
+      </form>
+      <button class="btn block" id="b-sair" style="margin-top:8px">Sair</button>`;
+    $("#f-cert").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await api(`/tecnicos/${S.eu.tecnico_id}/certificacoes`, { method: "POST", body: { tipo: $("#ce-tipo").value, numero: $("#ce-num").value, validade: $("#ce-val").value } });
+        toast("Certificação adicionada."); renderPerfil();
+      } catch (err) { toast(err.message, "err"); }
+    });
+    $("#f-conta")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const b = e.target.querySelector("button"); b.disabled = true;
+      try {
+        S.tecnico = await api(`/tecnicos/${S.eu.tecnico_id}/conta-recebimento`, { method: "POST", body: {
+          tipo_empresa: $("#co-tipo").value, celular: $("#co-cel").value.replace(/\D/g, ""),
+          faturamento_mensal_centavos: Math.round(+$("#co-fat").value * 100), cep: $("#co-cep").value,
+          endereco: $("#co-end").value, numero: $("#co-num").value, bairro: $("#co-bai").value } });
+        toast("Conta de recebimento aberta. Confira seu e-mail para acessar.");
+        renderPerfil();
+      } catch (err) { toast(err.message, "err", 6000); b.disabled = false; }
+    });
+    $("#b-sair").addEventListener("click", sair);
+  } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+
+if (S.token) iniciar(); else $("#v-login").classList.remove("hidden");
+</script>
+</body>
+</html>

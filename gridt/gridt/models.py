@@ -217,3 +217,13 @@ class Cobranca(Base):
 
     cliente: Mapped[Cliente] = relationship()
     pagamentos: Mapped[list[Pagamento]] = relationship(back_populates="cobranca")
+
+
+class EventoGateway(Base):
+    """Evento de webhook já processado. O gateway reenvia o mesmo id; a chave primária barra a repetição."""
+
+    __tablename__ = "eventos_gateway"
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(32))
+    recurso_id: Mapped[str] = mapped_column(String(64))
+    recebido_em: Mapped[datetime]

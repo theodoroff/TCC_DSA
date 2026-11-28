@@ -36,6 +36,17 @@ class PlanoCobranca:
     fica_com_plataforma: int
 
 
+# O split incide sobre o valor líquido. Reservamos para a tarifa do gateway a maior entre as
+# formas de pagamento (cartão à vista: ~3% + R$ 0,49; boleto e Pix: ~R$ 2). Conferir a tabela
+# de tarifas da conta antes de produção.
+TARIFA_PERCENTUAL_MAX = Decimal("0.05")
+TARIFA_FIXA_MAX = 300  # centavos
+
+
+def tarifa_maxima(total: int) -> int:
+    return int(total * TARIFA_PERCENTUAL_MAX) + TARIFA_FIXA_MAX
+
+
 def reais(centavos: int) -> Decimal:
     return (Decimal(centavos) / 100).quantize(Decimal("0.01"))
 
@@ -53,6 +64,9 @@ def montar(itens: list[ItemCobranca], carteira_escrow: str) -> PlanoCobranca:
     total = sum(i.valor_cliente for i in itens)
     destinos = [DestinoSplit(c, v) for c, v in sorted(por_carteira.items()) if v > 0]
     plataforma = total - sum(d.centavos for d in destinos)
-    if plataforma < 0:
-        raise ValueError("split maior que o valor cobrado")
+    if plataforma < tarifa_maxima(total):
+        raise ValueError(
+            f"margem da plataforma (R$ {reais(plataforma)}) não cobre a tarifa do gateway; "
+            "o split seria bloqueado por divergência"
+        )
     return PlanoCobranca(total, destinos, plataforma)

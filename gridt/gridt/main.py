@@ -534,6 +534,10 @@ async def webhook_asaas(request: Request, db: DB, t: Agora, gw: GW):
     except PermissionError:
         raise sv.RegraNegocio("Token do webhook inválido", 401)
     if evento is None:
-        return {"ok": True, "ignorado": True}
-    cobranca = financeiro.aplicar_evento(db, evento, t)
-    return {"ok": True, "cobranca_id": cobranca.id if cobranca else None}
+        return {"ok": True, "resultado": "ignorado"}
+    try:
+        resultado = financeiro.processar_evento(db, evento, t)
+    except IntegrityError:  # o mesmo evento chegou em paralelo e já foi gravado
+        db.rollback()
+        resultado = "repetido"
+    return {"ok": True, "resultado": resultado}

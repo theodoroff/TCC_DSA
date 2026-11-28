@@ -3,17 +3,17 @@
 Este é o único arquivo que conhece o Asaas: endereços, nomes de campos, status e eventos.
 O resto do sistema fala com `Gateway` em termos próprios (centavos, StatusCobranca).
 
-ATENÇÃO: escrito sem acesso à documentação oficial (docs.asaas.com estava bloqueado na
-rede de desenvolvimento). Antes de produção, validar contra o sandbox cada ponto marcado
-com `VALIDAR`: rotas, nomes de campos, status, eventos e o cabeçalho do webhook.
+Conferido com a documentação oficial (docs.asaas.com, páginas atualizadas entre ago e nov/2026):
+autenticação, cliente, cobrança com split, subconta, transferência entre contas Asaas e
+webhooks. Pontos que só o sandbox confirma estão marcados com `VALIDAR NO SANDBOX`.
 
 Configuração por variáveis de ambiente (sem elas, o gateway fica desligado e o sistema
 funciona como antes, com o financeiro feito à mão):
-  GRIDT_ASAAS_API_KEY          chave da conta principal da gridT
+  GRIDT_ASAAS_API_KEY          chave da conta principal da gridT ($aact_hmlg_... no sandbox)
   GRIDT_ASAAS_URL              padrão: sandbox
   GRIDT_ASAAS_ESCROW_WALLET    walletId da subconta de escrow (recebe as retenções)
   GRIDT_ASAAS_ESCROW_API_KEY   chave da subconta de escrow (faz as liberações)
-  GRIDT_ASAAS_WEBHOOK_TOKEN    token configurado no webhook do Asaas
+  GRIDT_ASAAS_WEBHOOK_TOKEN    authToken cadastrado nos webhooks da conta principal e do escrow
   GRIDT_VENCIMENTO_DIAS        prazo da cobrança avulsa (padrão 3)
 """
 
@@ -21,15 +21,15 @@ import hmac
 import os
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol
+from typing import Literal, Protocol
 
 import httpx
 
 from .domain.cobranca import DestinoSplit, reais
 from .domain.enums import StatusCobranca
 
-URL_SANDBOX = "https://api-sandbox.asaas.com/v3"  # VALIDAR
-URL_PRODUCAO = "https://api.asaas.com/v3"  # VALIDAR
+URL_SANDBOX = "https://api-sandbox.asaas.com/v3"
+URL_PRODUCAO = "https://api.asaas.com/v3"
 
 
 class ErroGateway(Exception):
@@ -73,9 +73,15 @@ class CobrancaCriada:
 
 
 @dataclass(frozen=True)
-class EventoPagamento:
-    cobranca_gateway_id: str
-    status: StatusCobranca
+class Evento:
+    """Notificação já traduzida. `id` vem do gateway e se repete em reenvios (entrega "at least once")."""
+
+    id: str
+    tipo: Literal["COBRANCA", "TRANSFERENCIA", "ALERTA_COBRANCA"]
+    recurso_id: str
+    status: StatusCobranca | None = None  # para COBRANCA
+    transferencia_falhou: bool = False  # para TRANSFERENCIA
+    mensagem: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,33 +105,53 @@ class Gateway(Protocol):
     def criar_cliente(self, nome: str, cnpj: str, email: str | None, referencia: str) -> str: ...
     def criar_cobranca(self, cliente_id: str, valor_centavos: int, vencimento: date, descricao: str,
                        referencia: str, destinos: list[DestinoSplit]) -> CobrancaCriada: ...
-    def transferir_do_escrow(self, carteira: str, centavos: int, descricao: str) -> str: ...
+    def transferir_do_escrow(self, carteira: str, centavos: int, referencia: str) -> str: ...
     def criar_subconta(self, dados: DadosSubconta) -> str: ...
-    def ler_webhook(self, cabecalhos: dict[str, str], corpo: dict) -> EventoPagamento | None: ...
+    def ler_webhook(self, cabecalhos: dict[str, str], corpo: dict) -> Evento | None: ...
 
 
 # ---------- Asaas ----------
 
-# Status da cobrança no Asaas → status na gridT. VALIDAR a lista completa no sandbox.
 STATUS_ASAAS = {
     "PENDING": StatusCobranca.PENDENTE,
-    "CONFIRMED": StatusCobranca.CONFIRMADA,  # cartão aprovado, dinheiro ainda não caiu
+    "AWAITING_RISK_ANALYSIS": StatusCobranca.PENDENTE,
+    "CONFIRMED": StatusCobranca.CONFIRMADA,  # pago, saldo ainda não disponível (ex.: cartão)
     "RECEIVED": StatusCobranca.PAGA,
     "RECEIVED_IN_CASH": StatusCobranca.PAGA,
     "OVERDUE": StatusCobranca.VENCIDA,
+    "REFUND_REQUESTED": StatusCobranca.CONTESTADA,
+    "REFUND_IN_PROGRESS": StatusCobranca.CONTESTADA,
+    "CHARGEBACK_REQUESTED": StatusCobranca.CONTESTADA,
+    "CHARGEBACK_DISPUTE": StatusCobranca.CONTESTADA,
+    "AWAITING_CHARGEBACK_REVERSAL": StatusCobranca.CONTESTADA,
     "REFUNDED": StatusCobranca.ESTORNADA,
 }
 
-# Eventos de webhook → status. Outros eventos são aceitos e ignorados. VALIDAR.
-EVENTOS_ASAAS = {
+EVENTOS_COBRANCA = {
     "PAYMENT_CONFIRMED": StatusCobranca.CONFIRMADA,
     "PAYMENT_RECEIVED": StatusCobranca.PAGA,
     "PAYMENT_OVERDUE": StatusCobranca.VENCIDA,
+    "PAYMENT_REFUND_IN_PROGRESS": StatusCobranca.CONTESTADA,
+    "PAYMENT_CHARGEBACK_REQUESTED": StatusCobranca.CONTESTADA,
+    "PAYMENT_CHARGEBACK_DISPUTE": StatusCobranca.CONTESTADA,
+    "PAYMENT_AWAITING_CHARGEBACK_REVERSAL": StatusCobranca.CONTESTADA,
     "PAYMENT_REFUNDED": StatusCobranca.ESTORNADA,
     "PAYMENT_DELETED": StatusCobranca.CANCELADA,
 }
 
-CABECALHO_WEBHOOK = "asaas-access-token"  # VALIDAR
+# Eventos que pedem atenção de alguém, sem mudar o status da cobrança.
+ALERTAS_COBRANCA = {
+    "PAYMENT_SPLIT_DIVERGENCE_BLOCK": "Split bloqueado por divergência: corrigir em até 2 dias úteis",
+    "PAYMENT_SPLIT_DIVERGENCE_BLOCK_FINISHED": "Bloqueio de split encerrado sem correção: splits cancelados",
+    "PAYMENT_SPLIT_CANCELLED": "Um split da cobrança foi cancelado",
+    "PAYMENT_PARTIALLY_REFUNDED": "Cobrança estornada parcialmente",
+    "PAYMENT_RESTORED": "Cobrança restaurada no Asaas sem split: o repasse não será automático",
+}
+
+# Transferência que não aconteceu: o job diário tenta de novo.
+EVENTOS_TRANSFERENCIA_FALHA = {"TRANSFER_FAILED", "TRANSFER_CANCELLED"}
+
+CABECALHO_WEBHOOK = "asaas-access-token"
 
 
 class Asaas:
@@ -134,7 +160,8 @@ class Asaas:
         self.dias_vencimento = config.dias_vencimento
         self._token_webhook = config.token_webhook
         base = {"base_url": config.url, "timeout": 20.0, "transport": transporte}
-        cab = {"User-Agent": "gridT/0.4", "Content-Type": "application/json"}
+        # User-Agent é obrigatório para contas criadas a partir de 13/06/2024.
+        cab = {"User-Agent": "gridT", "Content-Type": "application/json"}
         self._http = httpx.Client(headers={**cab, "access_token": config.api_key}, **base)
         self._http_escrow = httpx.Client(headers={**cab, "access_token": config.chave_escrow}, **base)
 
@@ -158,9 +185,10 @@ class Asaas:
         return self._post(self._http, "/customers", corpo)["id"]
 
     def criar_cobranca(self, cliente_id, valor_centavos, vencimento, descricao, referencia, destinos):
+        # Split exige habilitação prévia na conta principal (Integrações > Segurança > Habilitar Split).
         corpo = {
             "customer": cliente_id,
-            "billingType": "UNDEFINED",  # o cliente escolhe Pix, boleto ou cartão na página do Asaas
+            "billingType": "UNDEFINED",  # o cliente escolhe Pix, boleto ou cartão na fatura do Asaas
             "value": float(reais(valor_centavos)),
             "dueDate": vencimento.isoformat(),
             "description": descricao[:500],
@@ -170,9 +198,13 @@ class Asaas:
         r = self._post(self._http, "/payments", corpo)
         return CobrancaCriada(r["id"], STATUS_ASAAS.get(r.get("status"), StatusCobranca.PENDENTE), r.get("invoiceUrl"))
 
-    def transferir_do_escrow(self, carteira, centavos, descricao):
+    def transferir_do_escrow(self, carteira, centavos, referencia):
+        # VALIDAR NO SANDBOX: transferência entre duas subcontas da gridT (o Asaas exige "vínculo"
+        # entre as contas) e se a validação de saque por token deixa a transferência pendente.
         r = self._post(self._http_escrow, "/transfers",
-                       {"value": float(reais(centavos)), "walletId": carteira, "description": descricao[:200]})
+                       {"value": float(reais(centavos)), "walletId": carteira, "externalReference": referencia})
+        if r.get("status") in {"FAILED", "CANCELLED"}:
+            raise ErroGateway(f"Transferência recusada: {r.get('failReason') or r['status']}")
         return r["id"]
 
     def criar_subconta(self, dados):
@@ -188,18 +220,31 @@ class Asaas:
             "province": dados.bairro,
             "postalCode": dados.cep,
         })
-        # A chave da subconta (apiKey) não é guardada: a gridT só precisa da carteira para o split.
+        # A chave da subconta (accessToken) não é guardada: a gridT só precisa da carteira para o split.
         return r["walletId"]
 
     def ler_webhook(self, cabecalhos, corpo):
         recebido = cabecalhos.get(CABECALHO_WEBHOOK, "")
         if not hmac.compare_digest(recebido.encode(), self._token_webhook.encode()):
             raise PermissionError("token do webhook inválido")
-        status = EVENTOS_ASAAS.get(corpo.get("event", ""))
-        pagamento = corpo.get("payment") or {}
-        if status is None or not pagamento.get("id"):
+        evento_id, nome = corpo.get("id"), corpo.get("event", "")
+        if not evento_id:
             return None
-        return EventoPagamento(pagamento["id"], status)
+        if nome.startswith("TRANSFER_"):
+            transf = corpo.get("transfer") or {}
+            if not transf.get("id") or nome not in EVENTOS_TRANSFERENCIA_FALHA | {"TRANSFER_DONE"}:
+                return None
+            return Evento(evento_id, "TRANSFERENCIA", transf["id"],
+                          transferencia_falhou=nome in EVENTOS_TRANSFERENCIA_FALHA,
+                          mensagem=transf.get("failReason") or nome)
+        pagamento = (corpo.get("payment") or {}).get("id")
+        if not pagamento:
+            return None
+        if nome in EVENTOS_COBRANCA:
+            return Evento(evento_id, "COBRANCA", pagamento, status=EVENTOS_COBRANCA[nome])
+        if nome in ALERTAS_COBRANCA:
+            return Evento(evento_id, "ALERTA_COBRANCA", pagamento, mensagem=ALERTAS_COBRANCA[nome])
+        return None
 
 
 def do_ambiente() -> Gateway | None:

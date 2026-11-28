@@ -644,7 +644,7 @@ $("#f-mes").addEventListener("change", carregarFatura);
 const COBRANCA = {
   AGUARDANDO_ENVIO: ["Em preparação", ""], ERRO_ENVIO: ["Em preparação", ""],
   PENDENTE: ["Aguardando pagamento", "b-warn"], CONFIRMADA: ["Pagamento confirmado", "b-info"],
-  PAGA: ["Paga", "b-good"], VENCIDA: ["Vencida", "b-bad"], ESTORNADA: ["Estornada", ""], CANCELADA: ["Cancelada", ""],
+  PAGA: ["Paga", "b-good"], CONTESTADA: ["Em contestação", "b-warn"], VENCIDA: ["Vencida", "b-bad"], ESTORNADA: ["Estornada", ""], CANCELADA: ["Cancelada", ""],
 };
 
 async function carregarCobrancas() {

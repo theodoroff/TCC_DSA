@@ -66,15 +66,30 @@ Como o dinheiro anda:
 | Job diário `POST /escrow/liberar` | após 90 dias, transfere a retenção do escrow ao técnico; em garantia feita por outro, paga o substituto. Só move dinheiro de cobrança paga |
 | Asaas fora do ar | a OS conclui normalmente; a cobrança fica em `ERRO_ENVIO` e sai com `POST /admin/cobrancas/{id}/reenviar` |
 
-**Antes de cobrar clientes reais**, validar no sandbox os pontos marcados `VALIDAR` em
-`gridt/gateway.py`. O código foi escrito sem acesso à documentação oficial, que estava bloqueada
-na rede de desenvolvimento:
-- [ ] URL do sandbox e cabeçalhos (`access_token`, `User-Agent`)
-- [ ] criação de cliente, cobrança com `split` (`walletId` + `fixedValue`) e o campo `invoiceUrl`
-- [ ] criação de subconta (`/accounts`, campos obrigatórios e `walletId` na resposta)
-- [ ] transferência entre contas Asaas por `walletId` usando a chave da subconta de escrow
-- [ ] nomes dos eventos de webhook, cabeçalho `asaas-access-token` e status `CONFIRMED`/`RECEIVED`
-- [ ] tarifas do Asaas cabem na taxa da gridT em Pix, boleto e cartão
+A integração foi conferida com a documentação oficial (docs.asaas.com, nov/2026): cabeçalhos
+`access_token` e `User-Agent`, URLs, cliente, cobrança com `split` (`walletId` + `fixedValue`),
+subconta, transferência por `walletId`, eventos de webhook com `id` para idempotência e o
+cabeçalho `asaas-access-token`.
+
+**Configuração na conta Asaas (sandbox primeiro):**
+1. Habilitar o Split na conta principal: Integrações > Segurança > Habilitar Split (confirmação por SMS).
+   Sem isso toda cobrança com split é recusada (`invalid_action`).
+2. Criar a subconta de escrow (`POST /v3/accounts`) e guardar o `walletId` e a chave dela.
+   Não usar a "Conta Escrow" nativa do Asaas: ela retém 100% do recebimento da subconta até o fim
+   da garantia, e o técnico ficaria 90 dias sem receber. Aqui só os 8% vão para o escrow.
+3. Cadastrar o webhook `https://<domínio>/webhooks/asaas`, com o mesmo `authToken`, na conta
+   principal (eventos `PAYMENT_*`) e na subconta de escrow (eventos `TRANSFER_*`).
+
+**Só o sandbox confirma** (marcados `VALIDAR NO SANDBOX` em `gridt/gateway.py`):
+- [ ] transferência da subconta de escrow para a subconta do técnico (o Asaas exige "vínculo" entre as contas)
+- [ ] se a validação de saque por token deixa essas transferências pendentes; se sim, configurar o
+      mecanismo de validação de saque via webhook
+- [ ] tarifas reais da conta: o envio reserva até 5% + R$ 3 do valor para a tarifa, porque o split
+      incide sobre o valor líquido e um split acima dele é bloqueado
+
+Cobrança contestada (estorno em andamento ou chargeback) segura a retenção no escrow até a
+disputa acabar. Cobrança excluída e restaurada no Asaas perde o split: o sistema registra o alerta
+na cobrança e o repasse dela precisa ser feito à mão.
 
 ## Perfis e acesso
 

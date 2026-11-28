@@ -67,6 +67,7 @@ class StatusCobranca(StrEnum):
     PENDENTE = "PENDENTE"
     CONFIRMADA = "CONFIRMADA"  # cartão aprovado, ainda não liquidado
     PAGA = "PAGA"
+    CONTESTADA = "CONTESTADA"  # estorno em andamento ou chargeback
     VENCIDA = "VENCIDA"
     ESTORNADA = "ESTORNADA"
     CANCELADA = "CANCELADA"

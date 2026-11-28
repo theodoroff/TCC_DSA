@@ -40,7 +40,8 @@ class AsaasFalso:
             pid = self._id("pay")
             return httpx.Response(200, json={"id": pid, "status": "PENDING", "invoiceUrl": f"https://pague.exemplo/{pid}"})
         if rota == "/transfers":
-            return httpx.Response(200, json={"id": self._id("tra"), "status": "DONE"})
+            self.ultima_transferencia = self._id("tra")
+            return httpx.Response(200, json={"id": self.ultima_transferencia, "status": "DONE"})
         if rota == "/accounts":
             return httpx.Response(200, json={"walletId": self._id("wal"), "apiKey": "nao-guardar"})
         return httpx.Response(404, json={"errors": [{"description": "rota desconhecida"}]})
@@ -78,9 +79,27 @@ def _tecnico_com_conta(client, base, lat, lng):
     return t | {"h": h, "carteira": r.json()["carteira_id"]}
 
 
-def _webhook(client, evento, pagamento_id, token=TOKEN_WEBHOOK):
-    return client.post("/webhooks/asaas", headers={"asaas-access-token": token},
-                       json={"event": evento, "payment": {"id": pagamento_id}})
+_seq = iter(range(1, 10_000))
+
+
+def _webhook(client, evento, recurso_id, token=TOKEN_WEBHOOK, evento_id=None):
+    chave = "transfer" if evento.startswith("TRANSFER_") else "payment"
+    corpo = {"id": evento_id or f"evt_{next(_seq)}", "event": evento, chave: {"id": recurso_id}}
+    return client.post("/webhooks/asaas", headers={"asaas-access-token": token}, json=corpo)
+
+
+def _gateway_id(client, gestor):
+    return client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["link_pagamento"].rsplit("/", 1)[1]
+
+
+def _os_paga(client, relogio, asaas):
+    """Cliente avulso, técnico com conta, OS concluída e cobrança paga."""
+    _, gestor, _, ativo = _cenario(client, consolidado=False)
+    tec = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    os_ = _executar(client, relogio, c["id"], tec, gestor)
+    _webhook(client, "PAYMENT_RECEIVED", _gateway_id(client, gestor))
+    return gestor, tec, c, os_
 
 
 # ---------- Plano de split (puro) ----------
@@ -120,7 +139,7 @@ def test_os_avulsa_gera_cobranca_com_split_e_webhook_concilia(client, relogio, a
 
     assert _webhook(client, "PAYMENT_RECEIVED", "pay_x", token="errado").status_code == 401
     gateway_id = cob["link_pagamento"].rsplit("/", 1)[1]
-    assert _webhook(client, "PAYMENT_CREATED", gateway_id).json()["ignorado"] is True
+    assert _webhook(client, "PAYMENT_CREATED", gateway_id).json()["resultado"] == "ignorado"
     assert _webhook(client, "PAYMENT_RECEIVED", gateway_id).status_code == 200
     _webhook(client, "PAYMENT_OVERDUE", gateway_id)  # atrasado: não pode desfazer o pagamento
     assert client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["status"] == "PAGA"
@@ -133,7 +152,7 @@ def test_os_avulsa_gera_cobranca_com_split_e_webhook_concilia(client, relogio, a
     chave, transf = asaas.de("/transfers")[0]
     assert chave == "chave-escrow"
     assert transf == {"value": pg["retencao_escrow"] / 100, "walletId": tec["carteira"],
-                      "description": f"gridT · liberação da garantia da OS #{c['id']}"}
+                      "externalReference": "gridT-PG-1"}  # id interno do pagamento da OS
     assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 0  # não repete
 
 
@@ -220,3 +239,57 @@ def test_garantia_por_outro_tecnico_e_paga_pelo_escrow_depois_que_o_cliente_paga
 def test_rotas_do_gateway_sem_configuracao(client, admin):
     assert client.post("/webhooks/asaas", json={}).status_code == 503
     assert client.post("/admin/cobrancas/fechar-mes", headers=admin, json={"cliente_id": 1, "mes": "2026-12"}).status_code == 503
+
+
+
+# ---------- Conciliação conforme a documentação do Asaas ----------
+
+def test_evento_repetido_e_processado_uma_vez(client, relogio, asaas):
+    gestor, _, _, _ = _os_paga(client, relogio, asaas)
+    gid = _gateway_id(client, gestor)
+    assert _webhook(client, "PAYMENT_REFUNDED", gid, evento_id="evt_dup").json()["resultado"] == "atualizado"
+    assert _webhook(client, "PAYMENT_REFUNDED", gid, evento_id="evt_dup").json()["resultado"] == "repetido"
+
+
+def test_chargeback_depois_de_paga_segura_o_escrow(client, relogio, asaas):
+    gestor, _, _, _ = _os_paga(client, relogio, asaas)
+    gid = _gateway_id(client, gestor)
+    _webhook(client, "PAYMENT_CHARGEBACK_REQUESTED", gid)
+    assert client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["status"] == "CONTESTADA"
+    _webhook(client, "PAYMENT_OVERDUE", gid)  # fora de ordem: ignorado
+    assert client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["status"] == "CONTESTADA"
+
+    relogio.t += timedelta(days=91)
+    admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 0
+
+    _webhook(client, "PAYMENT_RECEIVED", gid)  # disputa vencida pela gridT
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
+
+
+def test_transferencia_que_falha_volta_para_a_fila(client, relogio, asaas):
+    gestor, tec, _, _ = _os_paga(client, relogio, asaas)
+    relogio.t += timedelta(days=91)
+    admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
+    r = _webhook(client, "TRANSFER_FAILED", asaas.ultima_transferencia)
+    assert r.json()["resultado"] == "transferencia_reaberta"
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
+    assert len(asaas.de("/transfers")) == 2
+
+
+def test_alerta_de_split_bloqueado_aparece_na_cobranca(client, relogio, asaas):
+    gestor, _, _, _ = _os_paga(client, relogio, asaas)
+    _webhook(client, "PAYMENT_SPLIT_DIVERGENCE_BLOCK", _gateway_id(client, gestor))
+    cob = client.get("/clientes/1/cobrancas", headers=gestor).json()[0]
+    assert cob["status"] == "PAGA" and "divergência" in cob["erro"]
+
+
+def test_split_sem_margem_para_a_tarifa_nao_e_enviado():
+    item = plano.ItemCobranca("wal_a", 1_000, 950, 0)  # gridT ficaria com R$ 0,50
+    try:
+        plano.montar([item], "wal_escrow")
+    except ValueError as e:
+        assert "tarifa" in str(e)
+    else:
+        raise AssertionError("deveria recusar")

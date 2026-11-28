@@ -13,12 +13,22 @@ from sqlalchemy.orm import Session
 from . import models as m
 from .domain import cobranca as plano
 from .domain.enums import StatusChamado, StatusCobranca, StatusEscrow
-from .gateway import ErroGateway, EventoPagamento, Gateway
+from .gateway import ErroGateway, Evento, Gateway
 from .services import RegraNegocio, obter
 
 ENVIAVEIS = {StatusCobranca.AGUARDANDO_ENVIO, StatusCobranca.ERRO_ENVIO}
-# Um webhook atrasado nunca faz a cobrança "voltar" (ex.: VENCIDA chegando depois de PAGA).
-FINAIS = {StatusCobranca.PAGA, StatusCobranca.ESTORNADA, StatusCobranca.CANCELADA}
+
+# Transições aceitas a partir de cada status. Webhooks chegam fora de ordem e repetidos:
+# um VENCIDA atrasado nunca desfaz um PAGA, mas um chargeback sobre PAGA é aceito.
+_ABERTA = {StatusCobranca.CONFIRMADA, StatusCobranca.PAGA, StatusCobranca.VENCIDA,
+           StatusCobranca.CONTESTADA, StatusCobranca.ESTORNADA, StatusCobranca.CANCELADA}
+TRANSICOES = {
+    StatusCobranca.PENDENTE: _ABERTA,
+    StatusCobranca.VENCIDA: _ABERTA - {StatusCobranca.VENCIDA},
+    StatusCobranca.CONFIRMADA: {StatusCobranca.PAGA, StatusCobranca.CONTESTADA, StatusCobranca.ESTORNADA},
+    StatusCobranca.PAGA: {StatusCobranca.CONTESTADA, StatusCobranca.ESTORNADA},
+    StatusCobranca.CONTESTADA: {StatusCobranca.PAGA, StatusCobranca.ESTORNADA},
+}
 
 
 def _nova_cobranca(session, cliente, pagamentos, referencia, descricao, vencimento, agora) -> m.Cobranca:
@@ -94,7 +104,10 @@ def enviar(session: Session, gw: Gateway, cobranca: m.Cobranca) -> m.Cobranca:
 
         itens = [plano.ItemCobranca(p.chamado.tecnico.carteira_id, p.valor_cliente, p.repasse_imediato, p.retencao_escrow)
                  for p in cobranca.pagamentos]
-        divisao = plano.montar(itens, gw.carteira_escrow)
+        try:
+            divisao = plano.montar(itens, gw.carteira_escrow)
+        except ValueError as e:
+            raise ErroGateway(str(e)) from e
         criada = gw.criar_cobranca(cliente.gateway_cliente_id, divisao.valor_total, cobranca.vencimento,
                                    cobranca.descricao, cobranca.referencia, divisao.destinos)
     except ErroGateway as e:
@@ -108,32 +121,54 @@ def enviar(session: Session, gw: Gateway, cobranca: m.Cobranca) -> m.Cobranca:
     return cobranca
 
 
-def aplicar_evento(session: Session, evento: EventoPagamento, agora: datetime) -> m.Cobranca | None:
-    cobranca = session.scalar(select(m.Cobranca).where(m.Cobranca.gateway_id == evento.cobranca_gateway_id))
+def processar_evento(session: Session, evento: Evento, agora: datetime) -> str:
+    """Aplica um evento do gateway uma única vez. Retorna o que foi feito, para o log."""
+    if session.get(m.EventoGateway, evento.id):
+        return "repetido"
+    session.add(m.EventoGateway(id=evento.id, tipo=evento.tipo, recurso_id=evento.recurso_id, recebido_em=agora))
+
+    if evento.tipo == "TRANSFERENCIA":
+        pagamento = session.scalar(select(m.Pagamento).where(m.Pagamento.transferencia_id == evento.recurso_id))
+        resultado = "ignorado"
+        if pagamento and evento.transferencia_falhou:
+            # Volta para a fila: o job diário tenta de novo.
+            pagamento.transferencia_id, pagamento.transferencia_erro = None, evento.mensagem
+            resultado = "transferencia_reaberta"
+        elif pagamento:
+            resultado = "transferencia_confirmada"
+        session.commit()
+        return resultado
+
+    cobranca = session.scalar(select(m.Cobranca).where(m.Cobranca.gateway_id == evento.recurso_id))
     if cobranca is None:
-        return None  # cobrança criada fora da gridT: ignorar
-    estorno_de_paga = cobranca.status == StatusCobranca.PAGA and evento.status == StatusCobranca.ESTORNADA
-    if cobranca.status in FINAIS and not estorno_de_paga:
-        return cobranca
-    cobranca.status = evento.status
-    if evento.status == StatusCobranca.PAGA:
-        cobranca.paga_em = agora
+        session.commit()
+        return "ignorado"  # cobrança criada fora da gridT
+    if evento.tipo == "ALERTA_COBRANCA":
+        cobranca.erro = evento.mensagem
+        resultado = "alerta"
+    elif evento.status in TRANSICOES.get(cobranca.status, set()):
+        cobranca.status = evento.status
+        if evento.status == StatusCobranca.PAGA and cobranca.paga_em is None:
+            cobranca.paga_em = agora
+        resultado = "atualizado"
+    else:
+        resultado = "fora_de_ordem"
     session.commit()
-    return cobranca
+    return resultado
 
 
 def movimentar_escrow(session: Session, gw: Gateway) -> dict:
     """Transfere da subconta de escrow o que já pode sair. Só mexe em dinheiro que entrou de fato."""
     feitas, erros = 0, 0
 
-    def transferir(pagamento: m.Pagamento, carteira: str | None, valor: int, descricao: str):
+    def transferir(pagamento: m.Pagamento, carteira: str | None, valor: int):
         nonlocal feitas, erros
         if not carteira:
             pagamento.transferencia_erro = "Técnico sem conta de recebimento"
             erros += 1
             return
         try:
-            pagamento.transferencia_id = gw.transferir_do_escrow(carteira, valor, descricao)
+            pagamento.transferencia_id = gw.transferir_do_escrow(carteira, valor, f"gridT-PG-{pagamento.id}")
             pagamento.transferencia_erro = None
             feitas += 1
         except ErroGateway as e:
@@ -147,14 +182,12 @@ def movimentar_escrow(session: Session, gw: Gateway) -> dict:
         if chamado.garantia_de_id is None:
             # Liberação da retenção ao próprio técnico após 90 dias sem reatendimento.
             if p.status_escrow == StatusEscrow.LIBERADO and p.retencao_escrow > 0 and _paga(p):
-                transferir(p, chamado.tecnico.carteira_id, p.retencao_escrow,
-                           f"gridT · liberação da garantia da OS #{chamado.id}")
+                transferir(p, chamado.tecnico.carteira_id, p.retencao_escrow)
         elif p.repasse_tecnico > 0:
             # Reatendimento por outro técnico: recebe a retenção do original, se ela entrou.
             original = obter(session, m.Chamado, chamado.garantia_de_id).pagamento
             if _paga(original):
-                transferir(p, chamado.tecnico.carteira_id, p.repasse_tecnico,
-                           f"gridT · reatendimento em garantia da OS #{original.chamado_id}")
+                transferir(p, chamado.tecnico.carteira_id, p.repasse_tecnico)
     return {"transferencias_feitas": feitas, "transferencias_com_erro": erros}
 
 

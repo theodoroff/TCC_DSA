@@ -280,3 +280,51 @@ def test_portal_e_servido(client):
     assert client.get("/", follow_redirects=False).headers["location"] == "/portal/"
     r = client.get("/portal/")
     assert r.status_code == 200 and "Portal do Cliente" in r.text
+
+
+# ---------- App do técnico ----------
+
+JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+
+
+def _foto(client, chamado_id, h, tipo, quando, corpo=JPEG, lat=PAULISTA[0], lng=PAULISTA[1]):
+    return client.post(f"/chamados/{chamado_id}/evidencias/foto", headers={**h, "Content-Type": "image/jpeg"},
+                       params={"tipo": tipo, "lat": lat, "lng": lng, "capturada_em": quando}, content=corpo)
+
+
+def test_upload_de_foto_e_visualizacao_protegida(client, relogio, admin, tmp_path, monkeypatch):
+    import gridt.main as gm
+    monkeypatch.setattr(gm, "UPLOAD_DIR", tmp_path)
+    _, gestor, _, ativo = _cenario(client)
+    _, outro, _, _ = _cenario(client, base="556667770001", email="outro@loja.com")
+    t = _tecnico(client, admin, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    client.post(f"/chamados/{c['id']}/aceitar", headers=t["h"])
+    client.post(f"/chamados/{c['id']}/checkin", headers=t["h"], json={"lat": PAULISTA[0], "lng": PAULISTA[1]})
+
+    # Horário com fuso (como o navegador envia) é aceito; 11h em SP = 14h UTC.
+    r = _foto(client, c["id"], t["h"], "ANTES", "2026-12-01T11:00:00-03:00")
+    assert r.status_code == 201, r.text
+    ev = r.json()
+    assert client.get(f"/evidencias/{ev['id']}/foto", headers=gestor).content == JPEG
+    assert client.get(f"/evidencias/{ev['id']}/foto", headers=outro).status_code == 403
+
+    assert _foto(client, c["id"], t["h"], "DEPOIS", relogio.t.isoformat(), corpo=b"<html>").status_code == 415
+    longe = _foto(client, c["id"], t["h"], "DEPOIS", relogio.t.isoformat(), lat=FARIA_LIMA[0], lng=FARIA_LIMA[1])
+    assert longe.status_code == 422
+    assert len(list(tmp_path.rglob("*.jpg"))) == 1  # a foto recusada não fica no disco
+
+
+def test_tecnico_ve_quanto_recebe_e_local_do_equipamento(client, admin):
+    _, gestor, _, ativo = _cenario(client)
+    t = _tecnico(client, admin, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    oferta = client.get(f"/tecnicos/{t['id']}/ofertas", headers=t["h"]).json()[0]
+    assert oferta["repasse_estimado_centavos"] == c["preco_centavos"] - round(c["preco_centavos"] * 0.18)
+    assert oferta["ativo"]["lat"] == PAULISTA[0]
+    certs = client.get(f"/tecnicos/{t['id']}/certificacoes", headers=t["h"]).json()
+    assert [x["tipo"] for x in certs] == ["CFT", "NR10", "NR35"]
+
+
+def test_app_do_tecnico_e_servido(client):
+    assert client.get("/tecnico/").status_code == 200

@@ -112,6 +112,9 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .drawer .close { float: right; }
 .section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
 .otp { font-size: 28px; font-weight: 700; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.fotos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
+.fotos figure { margin: 0; }
+.fotos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); cursor: zoom-in; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 
 /* Login */
@@ -450,7 +453,7 @@ function abrirDetalhe(c) {
         <h3>Ordem de serviço</h3>
         <p style="white-space:pre-wrap">${esc(c.laudo || "")}</p>
         ${c.pecas.length ? `<p class="small"><strong>Peças:</strong> ${c.pecas.map(esc).join(", ")}</p>` : ""}
-        <p class="small"><strong>Evidências:</strong> ${c.evidencias.map((e) => `${e.tipo === "ANTES" ? "antes" : "depois"} (${quando(e.capturada_em)})`).join(" · ") || "—"}</p>
+        <div class="fotos">${c.evidencias.map((e) => `<figure><img data-ev="${e.id}" alt="Foto ${e.tipo === "ANTES" ? "antes" : "depois"} do serviço"><figcaption class="small muted">${e.tipo === "ANTES" ? "Antes" : "Depois"} · ${quando(e.capturada_em)}</figcaption></figure>`).join("") || `<span class="muted">Sem fotos.</span>`}</div>
       </div>` : ""}
     <div id="d-erro" class="alert err hidden" role="alert" style="margin-top:16px"></div>
     <div class="actions">
@@ -468,6 +471,21 @@ function abrirDetalhe(c) {
     catch (e) { mostrarErro(e); }
   });
   $$("[data-acao]", d).forEach((b) => b.addEventListener("click", () => acao(c, b.dataset.acao, b)));
+  carregarFotos(d);
+}
+
+const FOTOS = {};
+async function carregarFotos(el) {
+  for (const img of $$("img[data-ev]", el)) {
+    const id = img.dataset.ev;
+    if (!FOTOS[id]) {
+      const r = await fetch(`/evidencias/${id}/foto`, { headers: { Authorization: `Bearer ${S.token}` } }).catch(() => null);
+      if (!r?.ok) continue;
+      FOTOS[id] = URL.createObjectURL(await r.blob());
+    }
+    img.src = FOTOS[id];
+    img.onclick = () => window.open(FOTOS[id], "_blank");
+  }
 }
 
 function mostrarErro(e) { const el = $("#d-erro"); el.textContent = e.message; el.classList.remove("hidden"); }

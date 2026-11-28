@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -219,9 +219,28 @@ class ChamadoOut(Saida):
     pagamento: PagamentoOut | None
 
 
+class AtivoLocal(AtivoResumo):
+    lat: float
+    lng: float
+    codigo_qr: str
+
+
+class ChamadoTecnicoOut(ChamadoOut):
+    """Visão do técnico: local do equipamento e quanto ele recebe."""
+
+    ativo: AtivoLocal
+    repasse_estimado_centavos: int
+    retencao_estimada_centavos: int
+
+
 class CheckinIn(BaseModel):
     lat: float
     lng: float
+
+
+def utc_sem_fuso(v: datetime) -> datetime:
+    """O banco guarda UTC sem fuso; datas com fuso (ex.: 2026-12-01T14:00:00Z) são convertidas."""
+    return v.astimezone(timezone.utc).replace(tzinfo=None) if v.tzinfo else v
 
 
 class EvidenciaIn(BaseModel):
@@ -231,6 +250,11 @@ class EvidenciaIn(BaseModel):
     lng: float
     capturada_em: datetime
     origem: Literal["CAMERA", "GALERIA"]
+
+    @field_validator("capturada_em")
+    @classmethod
+    def _utc(cls, v: datetime) -> datetime:
+        return utc_sem_fuso(v)
 
 
 class ConclusaoIn(BaseModel):

@@ -5,8 +5,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import Depends, FastAPI, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
@@ -18,9 +18,14 @@ from . import schemas as s
 from . import services as sv
 from .db import Base, SessionLocal, engine, get_session
 from .domain.compliance import cnpj_valido
-from .domain.enums import Categoria, Papel, StatusChamado
+from .domain import payments
+from .domain.enums import Categoria, Papel, StatusChamado, TipoEvidencia
 
 PORTAL = Path(__file__).parent / "portal"
+APP_TECNICO = Path(__file__).parent / "tecnico"
+UPLOAD_DIR = Path(os.environ.get("GRIDT_UPLOAD_DIR", "uploads"))
+MAX_FOTO_BYTES = 6 * 1024 * 1024
+TIPOS_IMAGEM = {b"\xff\xd8\xff": ("image/jpeg", ".jpg"), b"\x89PNG": ("image/png", ".png")}
 
 
 def agora() -> datetime:
@@ -51,6 +56,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.mount("/portal", StaticFiles(directory=PORTAL, html=True), name="portal")
+app.mount("/tecnico", StaticFiles(directory=APP_TECNICO, html=True), name="tecnico")
 
 DB = Annotated[Session, Depends(get_session)]
 Agora = Annotated[datetime, Depends(agora)]
@@ -220,6 +226,12 @@ def cadastrar_tecnico(dados: s.TecnicoIn, db: DB):
     return tecnico
 
 
+@app.get("/tecnicos/{tecnico_id}", response_model=s.TecnicoOut, tags=["tecnico"])
+def ver_tecnico(tecnico_id: int, db: DB, u: Usuario):
+    auth.exigir_proprio_tecnico(u, tecnico_id)
+    return sv.obter(db, m.Tecnico, tecnico_id)
+
+
 @app.post("/tecnicos/{tecnico_id}/certificacoes", response_model=s.CertificacaoOut, status_code=201, tags=["tecnico"])
 def adicionar_certificacao(tecnico_id: int, dados: s.CertificacaoIn, db: DB, u: Usuario):
     auth.exigir_proprio_tecnico(u, tecnico_id)
@@ -250,22 +262,43 @@ def atualizar_presenca(tecnico_id: int, dados: s.PresencaIn, db: DB, u: Usuario)
     return tecnico
 
 
-@app.get("/tecnicos/{tecnico_id}/ofertas", response_model=list[s.ChamadoOut], tags=["tecnico"])
+@app.get("/tecnicos/{tecnico_id}/ofertas", response_model=list[s.ChamadoTecnicoOut], tags=["tecnico"])
 def ofertas_abertas(tecnico_id: int, db: DB, u: Usuario):
     auth.exigir_proprio_tecnico(u, tecnico_id)
-    return (
+    return [_visao_tecnico(c) for c in (
         db.query(m.Chamado)
         .join(m.Oferta)
         .filter(m.Oferta.tecnico_id == tecnico_id, ~m.Oferta.recusada, m.Chamado.status == StatusChamado.ABERTO)
         .order_by(m.Chamado.garantia_de_id.is_(None), m.Chamado.aberto_em)
         .all()
-    )
+    )]
 
 
-@app.get("/tecnicos/{tecnico_id}/chamados", response_model=list[s.ChamadoOut], tags=["tecnico"])
+@app.get("/tecnicos/{tecnico_id}/chamados", response_model=list[s.ChamadoTecnicoOut], tags=["tecnico"])
 def chamados_do_tecnico(tecnico_id: int, db: DB, u: Usuario):
     auth.exigir_proprio_tecnico(u, tecnico_id)
-    return db.query(m.Chamado).filter_by(tecnico_id=tecnico_id).order_by(m.Chamado.aberto_em.desc()).all()
+    chamados = db.query(m.Chamado).filter_by(tecnico_id=tecnico_id).order_by(m.Chamado.aberto_em.desc()).all()
+    return [_visao_tecnico(c) for c in chamados]
+
+
+@app.get("/tecnicos/{tecnico_id}/certificacoes", response_model=list[s.CertificacaoOut], tags=["tecnico"])
+def listar_certificacoes(tecnico_id: int, db: DB, u: Usuario):
+    auth.exigir_proprio_tecnico(u, tecnico_id)
+    return sorted(sv.obter(db, m.Tecnico, tecnico_id).certificacoes, key=lambda c: (c.tipo, c.validade))
+
+
+def _visao_tecnico(c: m.Chamado) -> dict:
+    """Valor que o técnico recebe. Em garantia, só recebe se cobrir o técnico original (retenção dele)."""
+    if c.pagamento is not None:
+        repasse, retencao = c.pagamento.repasse_tecnico, c.pagamento.retencao_escrow
+    elif c.garantia_de_id is not None:
+        repasse = retencao = 0
+    else:
+        split = payments.calcular_split(c.preco_centavos, c.aberto_em)
+        repasse, retencao = split.repasse_tecnico, split.retencao_escrow
+    dados = s.ChamadoOut.model_validate(c).model_dump()
+    dados["ativo"] = s.AtivoLocal.model_validate(c.ativo)
+    return dados | {"repasse_estimado_centavos": repasse, "retencao_estimada_centavos": retencao}
 
 
 # ---------- Chamados / OS ----------
@@ -336,6 +369,55 @@ def checkin(chamado_id: int, dados: s.CheckinIn, db: DB, t: Agora, u: Usuario):
 @app.post("/chamados/{chamado_id}/evidencias", response_model=s.EvidenciaOut, status_code=201, tags=["tecnico"])
 def evidencia(chamado_id: int, dados: s.EvidenciaIn, db: DB, t: Agora, u: Usuario):
     return sv.registrar_evidencia(db, chamado_id, auth.tecnico_id(u), dados, t)
+
+
+@app.post("/chamados/{chamado_id}/evidencias/foto", response_model=s.EvidenciaOut, status_code=201, tags=["tecnico"])
+async def enviar_foto(
+    chamado_id: int,
+    request: Request,
+    db: DB,
+    t: Agora,
+    u: Usuario,
+    tipo: TipoEvidencia,
+    lat: Annotated[float, Query(ge=-90, le=90)],
+    lng: Annotated[float, Query(ge=-180, le=180)],
+    capturada_em: datetime,
+):
+    """Recebe a foto crua no corpo (image/jpeg ou image/png), já com a marca d'água do app."""
+    tecnico_id = auth.tecnico_id(u)
+    if int(request.headers.get("content-length") or 0) > MAX_FOTO_BYTES:
+        raise sv.RegraNegocio("Foto acima de 6 MB", 413)
+    corpo = await request.body()
+    if len(corpo) > MAX_FOTO_BYTES:
+        raise sv.RegraNegocio("Foto acima de 6 MB", 413)
+    extensao = next((ext for magia, (_, ext) in TIPOS_IMAGEM.items() if corpo.startswith(magia)), None)
+    if extensao is None:
+        raise sv.RegraNegocio("Envie uma imagem JPEG ou PNG", 415)
+
+    pasta = UPLOAD_DIR / str(chamado_id)
+    pasta.mkdir(parents=True, exist_ok=True)
+    arquivo = pasta / f"{secrets.token_hex(16)}{extensao}"
+    arquivo.write_bytes(corpo)
+    dados = s.EvidenciaIn(tipo=tipo, url=f"arquivo:{arquivo.relative_to(UPLOAD_DIR)}", lat=lat, lng=lng,
+                          capturada_em=capturada_em, origem="CAMERA")
+    try:
+        return sv.registrar_evidencia(db, chamado_id, tecnico_id, dados, t)
+    except sv.RegraNegocio:
+        arquivo.unlink(missing_ok=True)
+        raise
+
+
+@app.get("/evidencias/{evidencia_id}/foto", tags=["chamado"])
+def ver_foto(evidencia_id: int, db: DB, u: Usuario):
+    evidencia = sv.obter(db, m.Evidencia, evidencia_id)
+    if not auth.pode_ver_chamado(u, evidencia.chamado):
+        raise sv.RegraNegocio("Acesso negado", 403)
+    if not evidencia.url.startswith("arquivo:"):
+        raise sv.RegraNegocio("Evidência sem arquivo armazenado", 404)
+    caminho = (UPLOAD_DIR / evidencia.url.removeprefix("arquivo:")).resolve()
+    if UPLOAD_DIR.resolve() not in caminho.parents or not caminho.is_file():
+        raise sv.RegraNegocio("Arquivo não encontrado", 404)
+    return FileResponse(caminho, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @app.post("/chamados/{chamado_id}/concluir", response_model=s.ChamadoOut, tags=["tecnico"])

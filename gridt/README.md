@@ -28,6 +28,20 @@ cotação ao vivo (preço detalhado, técnicos disponíveis, aviso de alçada); 
 gestor; código de conclusão (OTP); garantia; equipamentos com histórico por QR; fatura mensal
 por filial pronta para imprimir; equipe e alçadas (só o gestor).
 
+## App do técnico (`/tecnico`)
+
+Página web para celular (abre no navegador, sem loja de apps). Liga e desliga a
+disponibilidade (envia o GPS a cada minuto enquanto disponível); ofertas com quanto o técnico
+recebe, distância e recusa sem penalidade; serviço passo a passo: abrir no mapa, check-in por
+GPS, fotos de antes e depois pela câmera com marca d'água gravada na imagem (OS, data, hora,
+GPS, técnico), laudo, peças e código do cliente; histórico do equipamento; perfil com
+homologação por categoria e cadastro de certificações.
+
+As fotos ficam em `GRIDT_UPLOAD_DIR` (padrão `uploads/`) e só são servidas a quem pode ver a OS.
+Limitação conhecida: no navegador não dá para garantir que a foto veio da câmera; o app recusa
+arquivos com mais de 5 minutos e o servidor valida horário e local. A garantia forte vem com o
+app nativo.
+
 ## Perfis e acesso
 
 | Perfil | Como nasce | Pode |
@@ -70,9 +84,9 @@ cada módulo de `domain/`: são a "tabela v1" do piloto e devem ser calibrados c
 
 ## Ainda não feito (próximos passos)
 
-1. **App do técnico** (aceite, check-in, fotos pela câmera, conclusão com OTP) sobre esta API.
+1. **App nativo** (React Native) para o técnico: câmera garantida, push e GPS em segundo plano.
 2. **Integração de pagamento** (Asaas: subcontas e split) e **NFS-e** (técnico e plataforma).
-3. **Upload real de fotos** (S3) com marca d'água; hoje só se registra a URL e os metadados.
+3. **Armazenamento das fotos em nuvem** (S3) no lugar do disco local; upload de documentos das certificações.
 4. **Notificações** de oferta ao técnico (push/WhatsApp) e expiração de ofertas.
 5. **Conta**: recuperação de senha por e-mail, troca de senha e limite de tentativas de login.
 6. **LGPD**: retenção e anonimização de evidências, mascaramento de rostos (PRD seção 11).

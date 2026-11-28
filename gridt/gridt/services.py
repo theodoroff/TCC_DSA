@@ -15,6 +15,7 @@ from .domain.geo import distancia_km
 
 RAIO_CHECKIN_KM = 0.3
 TOLERANCIA_FOTO = timedelta(minutes=15)
+RELOGIO_ADIANTADO = timedelta(minutes=2)  # celular com relógio um pouco à frente do servidor
 
 
 class RegraNegocio(Exception):
@@ -246,7 +247,10 @@ def registrar_evidencia(session: Session, chamado_id: int, tecnico_id: int, dado
     _do_tecnico(chamado, tecnico_id, StatusChamado.EM_ATENDIMENTO)
     if dados.origem != "CAMERA":
         raise RegraNegocio("Somente fotos tiradas pela câmera do app (galeria bloqueada)", 422)
-    if not (chamado.checkin_em <= dados.capturada_em <= agora) or agora - dados.capturada_em > TOLERANCIA_FOTO:
+    if (
+        not (chamado.checkin_em - RELOGIO_ADIANTADO <= dados.capturada_em <= agora + RELOGIO_ADIANTADO)
+        or agora - dados.capturada_em > TOLERANCIA_FOTO
+    ):
         raise RegraNegocio("Horário da foto fora da janela do atendimento", 422)
     if distancia_km(dados.lat, dados.lng, chamado.ativo.lat, chamado.ativo.lng) > RAIO_CHECKIN_KM:
         raise RegraNegocio("Foto tirada fora do local do ativo", 422)

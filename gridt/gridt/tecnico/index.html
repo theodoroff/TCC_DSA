@@ -291,7 +291,51 @@ async function recusar(id, b) {
 }
 
 // ---------- Serviços ----------
-async function carregarServicos() { S.servicos = await api(`/tecnicos/${S.eu.tecnico_id}/chamados`); }
+async function carregarServicos() {
+  [S.servicos, S.notas] = await Promise.all([
+    api(`/tecnicos/${S.eu.tecnico_id}/chamados`), api(`/tecnicos/${S.eu.tecnico_id}/notas`)]);
+}
+
+const EMISSOR_NACIONAL = "https://www.nfse.gov.br/EmissorNacional";
+const cnpjFmt = (c) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+
+function blocoNotas() {
+  const pend = (S.notas || []).filter((n) => n.status === "AGUARDANDO_EMISSAO");
+  if (!pend.length) return "";
+  const copiar = (rotulo, valor) => `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;padding:4px 0">
+      <span><span class="small muted">${rotulo}</span><br><strong>${esc(valor)}</strong></span>
+      <button type="button" class="btn" style="min-height:36px;padding:6px 10px" data-copiar="${esc(valor)}">Copiar</button></div>`;
+  return `<h2 style="margin-bottom:8px">Notas para emitir</h2>
+    <p class="small muted" style="margin:0 0 12px">O cliente já pagou. Emita a NFS-e no Emissor Nacional e informe o número aqui: a retenção da garantia só é liberada depois disso.</p>
+    ${pend.map((n) => `<form class="card" data-nota="${n.id}">
+      ${copiar("Tomador", n.tomador.razao_social)}
+      ${copiar("CNPJ do tomador", cnpjFmt(n.tomador.cnpj))}
+      ${copiar("Valor do serviço", (n.valor_centavos / 100).toFixed(2).replace(".", ","))}
+      ${copiar("Código do serviço (LC 116)", n.codigo_servico_sugerido)}
+      ${copiar("Descrição", n.descricao)}
+      <a class="btn block" style="margin:8px 0 12px" href="${EMISSOR_NACIONAL}" target="_blank" rel="noopener">Abrir o Emissor Nacional</a>
+      <div class="field"><label for="nn-${n.id}">Número da nota emitida</label><input id="nn-${n.id}" inputmode="numeric" required></div>
+      <div class="field"><label for="nc-${n.id}">Chave de acesso (opcional, 50 dígitos)</label><input id="nc-${n.id}" inputmode="numeric" maxlength="50" pattern="[0-9]{50}"></div>
+      <button class="btn primary block">Informar nota</button>
+    </form>`).join("")}`;
+}
+
+function ligarNotas() {
+  $$("[data-copiar]").forEach((b) => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copiar); toast("Copiado.", "info", 1500); }
+    catch { toast("Não foi possível copiar. Selecione o texto.", "warn"); }
+  }));
+  $$("form[data-nota]").forEach((f) => f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = f.dataset.nota, b = f.querySelector("button.primary"); b.disabled = true;
+    try {
+      const chave = $(`#nc-${id}`).value.trim();
+      await api(`/notas/${id}/informar`, { method: "POST", body: { numero: $(`#nn-${id}`).value.trim(), chave_acesso: chave || null } });
+      toast("Nota informada. Obrigado!");
+      await carregarServicos(); renderServicos();
+    } catch (err) { toast(err.message, "err", 6000); b.disabled = false; }
+  }));
+}
 
 function renderServicos() {
   const ativos = S.servicos.filter((c) => ["ATRIBUIDO", "EM_ATENDIMENTO"].includes(c.status));
@@ -302,10 +346,11 @@ function renderServicos() {
       <div class="small muted">${esc(c.ativo.filial)} · OS #${c.id} · ${dt(c.concluido_em || c.atribuido_em)}</div>
       ${c.status === "CONCLUIDO" ? `<div class="small" style="margin-top:4px">${brl(c.repasse_estimado_centavos)}</div>` : ""}
     </button>`;
-  $("#conteudo").innerHTML = `<h2 style="margin-bottom:12px">Em andamento</h2>` +
+  $("#conteudo").innerHTML = blocoNotas() + `<h2 style="margin:${(S.notas || []).some((n) => n.status === "AGUARDANDO_EMISSAO") ? "24px" : "0"} 0 12px">Em andamento</h2>` +
     (ativos.length ? ativos.map(item).join("") : `<div class="card empty" style="padding:24px">Nenhum serviço em andamento.</div>`) +
     (feitos.length ? `<h2 style="margin:24px 0 12px">Histórico</h2>` + feitos.map(item).join("") : "");
   $$("[data-abrir]").forEach((b) => b.addEventListener("click", () => abrir(+b.dataset.abrir)));
+  ligarNotas();
 }
 
 function abrir(id) { S.aberto = id; renderServico(); window.scrollTo(0, 0); }

@@ -15,6 +15,14 @@ funciona como antes, com o financeiro feito à mão):
   GRIDT_ASAAS_ESCROW_API_KEY   chave da subconta de escrow (faz as liberações)
   GRIDT_ASAAS_WEBHOOK_TOKEN    authToken cadastrado nos webhooks da conta principal e do escrow
   GRIDT_VENCIMENTO_DIAS        prazo da cobrança avulsa (padrão 3)
+
+Dados fiscais da nota da gridT (sem eles, a nota da taxa fica em SEM_CONFIGURACAO). Definir
+com a contabilidade: o código de serviço e as alíquotas dependem do município e do regime.
+  GRIDT_NF_CODIGO_SERVICO      código do serviço municipal (ex.: item da LC 116 de intermediação)
+  GRIDT_NF_NOME_SERVICO        nome do serviço municipal
+  GRIDT_NF_ISS                 alíquota de ISS em % (ex.: 5)
+  GRIDT_NF_PIS, _COFINS, _CSLL, _INSS, _IR   alíquotas em % (padrão 0, como no Simples Nacional)
+  GRIDT_NF_RETER_ISS           "1" se o tomador retém o ISS (padrão não)
 """
 
 import hmac
@@ -26,7 +34,7 @@ from typing import Literal, Protocol
 import httpx
 
 from .domain.cobranca import DestinoSplit, reais
-from .domain.enums import StatusCobranca
+from .domain.enums import StatusCobranca, StatusNota
 
 URL_SANDBOX = "https://api-sandbox.asaas.com/v3"
 URL_PRODUCAO = "https://api.asaas.com/v3"
@@ -61,6 +69,29 @@ class Config:
         )
 
 
+@dataclass(frozen=True)
+class ConfigFiscal:
+    codigo_servico: str
+    nome_servico: str
+    iss: float
+    pis: float = 0.0
+    cofins: float = 0.0
+    csll: float = 0.0
+    inss: float = 0.0
+    ir: float = 0.0
+    reter_iss: bool = False
+
+    @classmethod
+    def do_ambiente(cls) -> "ConfigFiscal | None":
+        e = os.environ
+        if not all(e.get(k) for k in ("GRIDT_NF_CODIGO_SERVICO", "GRIDT_NF_NOME_SERVICO", "GRIDT_NF_ISS")):
+            return None
+        pct = lambda k: float(e.get(k, "0").replace(",", "."))  # noqa: E731
+        return cls(e["GRIDT_NF_CODIGO_SERVICO"], e["GRIDT_NF_NOME_SERVICO"], pct("GRIDT_NF_ISS"),
+                   pct("GRIDT_NF_PIS"), pct("GRIDT_NF_COFINS"), pct("GRIDT_NF_CSLL"), pct("GRIDT_NF_INSS"),
+                   pct("GRIDT_NF_IR"), e.get("GRIDT_NF_RETER_ISS") == "1")
+
+
 def configurado() -> bool:
     return Config.do_ambiente() is not None
 
@@ -73,15 +104,24 @@ class CobrancaCriada:
 
 
 @dataclass(frozen=True)
+class NotaAgendada:
+    id: str
+    status: StatusNota
+
+
+@dataclass(frozen=True)
 class Evento:
     """Notificação já traduzida. `id` vem do gateway e se repete em reenvios (entrega "at least once")."""
 
     id: str
-    tipo: Literal["COBRANCA", "TRANSFERENCIA", "ALERTA_COBRANCA"]
+    tipo: Literal["COBRANCA", "TRANSFERENCIA", "ALERTA_COBRANCA", "NOTA"]
     recurso_id: str
     status: StatusCobranca | None = None  # para COBRANCA
     transferencia_falhou: bool = False  # para TRANSFERENCIA
     mensagem: str | None = None
+    status_nota: StatusNota | None = None  # para NOTA
+    numero: str | None = None
+    pdf_url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +147,8 @@ class Gateway(Protocol):
                        referencia: str, destinos: list[DestinoSplit]) -> CobrancaCriada: ...
     def transferir_do_escrow(self, carteira: str, centavos: int, referencia: str) -> str: ...
     def criar_subconta(self, dados: DadosSubconta) -> str: ...
+    def emitir_nota(self, cliente_id: str, valor_centavos: int, descricao: str, observacoes: str,
+                    referencia: str, data: date) -> NotaAgendada: ...
     def ler_webhook(self, cabecalhos: dict[str, str], corpo: dict) -> Evento | None: ...
 
 
@@ -151,11 +193,28 @@ ALERTAS_COBRANCA = {
 # Transferência que não aconteceu: o job diário tenta de novo.
 EVENTOS_TRANSFERENCIA_FALHA = {"TRANSFER_FAILED", "TRANSFER_CANCELLED"}
 
+# Notas fiscais: status e eventos.
+STATUS_NOTA_ASAAS = {
+    "SCHEDULED": StatusNota.AGENDADA,
+    "SYNCHRONIZED": StatusNota.AGENDADA,
+    "AUTHORIZED": StatusNota.AUTORIZADA,
+    "ERROR": StatusNota.ERRO,
+    "CANCELED": StatusNota.CANCELADA,
+}
+EVENTOS_NOTA = {
+    "INVOICE_SYNCHRONIZED": StatusNota.AGENDADA,
+    "INVOICE_AUTHORIZED": StatusNota.AUTORIZADA,
+    "INVOICE_ERROR": StatusNota.ERRO,
+    "INVOICE_CANCELED": StatusNota.CANCELADA,
+}
+
 CABECALHO_WEBHOOK = "asaas-access-token"
 
 
 class Asaas:
-    def __init__(self, config: Config, transporte: httpx.BaseTransport | None = None):
+    def __init__(self, config: Config, transporte: httpx.BaseTransport | None = None,
+                 fiscal: ConfigFiscal | None = None):
+        self.fiscal = fiscal
         self.carteira_escrow = config.carteira_escrow
         self.dias_vencimento = config.dias_vencimento
         self._token_webhook = config.token_webhook
@@ -223,6 +282,27 @@ class Asaas:
         # A chave da subconta (accessToken) não é guardada: a gridT só precisa da carteira para o split.
         return r["walletId"]
 
+    def emitir_nota(self, cliente_id, valor_centavos, descricao, observacoes, referencia, data):
+        """NFS-e avulsa ao cliente (campo `customer`), sem alterar o valor da cobrança."""
+        if self.fiscal is None:
+            raise ErroGateway("Dados fiscais da gridT não configurados (GRIDT_NF_*)")
+        f = self.fiscal
+        r = self._post(self._http, "/invoices", {
+            "customer": cliente_id,
+            "serviceDescription": descricao[:2000],
+            "observations": observacoes[:500],
+            "externalReference": referencia,
+            "value": float(reais(valor_centavos)),
+            "deductions": 0,
+            "effectiveDate": data.isoformat(),
+            "municipalServiceId": None,
+            "municipalServiceCode": f.codigo_servico,
+            "municipalServiceName": f.nome_servico,
+            "taxes": {"retainIss": f.reter_iss, "iss": f.iss, "pis": f.pis, "cofins": f.cofins,
+                      "csll": f.csll, "inss": f.inss, "ir": f.ir},
+        })
+        return NotaAgendada(r["id"], STATUS_NOTA_ASAAS.get(r.get("status"), StatusNota.AGENDADA))
+
     def ler_webhook(self, cabecalhos, corpo):
         recebido = cabecalhos.get(CABECALHO_WEBHOOK, "")
         if not hmac.compare_digest(recebido.encode(), self._token_webhook.encode()):
@@ -237,6 +317,13 @@ class Asaas:
             return Evento(evento_id, "TRANSFERENCIA", transf["id"],
                           transferencia_falhou=nome in EVENTOS_TRANSFERENCIA_FALHA,
                           mensagem=transf.get("failReason") or nome)
+        if nome.startswith("INVOICE_"):
+            nota = corpo.get("invoice") or {}
+            if not nota.get("id") or nome not in EVENTOS_NOTA:
+                return None
+            return Evento(evento_id, "NOTA", nota["id"], status_nota=EVENTOS_NOTA[nome],
+                          numero=nota.get("number"), pdf_url=nota.get("pdfUrl"),
+                          mensagem=nota.get("statusDescription"))
         pagamento = (corpo.get("payment") or {}).get("id")
         if not pagamento:
             return None
@@ -249,4 +336,4 @@ class Asaas:
 
 def do_ambiente() -> Gateway | None:
     config = Config.do_ambiente()
-    return Asaas(config) if config else None
+    return Asaas(config, fiscal=ConfigFiscal.do_ambiente()) if config else None

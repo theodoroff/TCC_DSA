@@ -14,7 +14,9 @@ from .domain.enums import (
     StatusChamado,
     StatusCobranca,
     StatusEscrow,
+    StatusNota,
     TipoEvidencia,
+    TipoNota,
     Urgencia,
 )
 
@@ -217,6 +219,7 @@ class Cobranca(Base):
 
     cliente: Mapped[Cliente] = relationship()
     pagamentos: Mapped[list[Pagamento]] = relationship(back_populates="cobranca")
+    notas: Mapped[list["NotaFiscal"]] = relationship(back_populates="cobranca")
 
 
 class EventoGateway(Base):
@@ -227,3 +230,29 @@ class EventoGateway(Base):
     tipo: Mapped[str] = mapped_column(String(32))
     recurso_id: Mapped[str] = mapped_column(String(64))
     recebido_em: Mapped[datetime]
+
+
+class NotaFiscal(Base):
+    """NFS-e de uma cobrança paga. Duas emitentes: a gridT (taxa) e cada técnico (o serviço dele).
+
+    A soma das notas de uma cobrança é o valor que o cliente pagou.
+    """
+
+    __tablename__ = "notas_fiscais"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cobranca_id: Mapped[int] = mapped_column(ForeignKey("cobrancas.id"))
+    tipo: Mapped[TipoNota] = mapped_column(Enum(TipoNota))
+    tecnico_id: Mapped[int | None] = mapped_column(ForeignKey("tecnicos.id"))
+    valor_centavos: Mapped[int]
+    descricao: Mapped[str]
+    status: Mapped[StatusNota] = mapped_column(Enum(StatusNota))
+    gateway_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    numero: Mapped[str | None] = mapped_column(String(32))
+    chave_acesso: Mapped[str | None] = mapped_column(String(50))
+    pdf_url: Mapped[str | None]
+    erro: Mapped[str | None]
+    criada_em: Mapped[datetime]
+    emitida_em: Mapped[datetime | None]
+
+    cobranca: Mapped[Cobranca] = relationship(back_populates="notas")
+    tecnico: Mapped[Tecnico | None] = relationship()

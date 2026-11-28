@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from gridt.domain import cobranca as plano
-from gridt.gateway import Asaas, Config
+from gridt.gateway import Asaas, Config, ConfigFiscal
 from gridt.main import app, obter_gateway
 
 from .conftest import FARIA_LIMA, PAULISTA, gerar_cnpj
@@ -42,6 +42,9 @@ class AsaasFalso:
         if rota == "/transfers":
             self.ultima_transferencia = self._id("tra")
             return httpx.Response(200, json={"id": self.ultima_transferencia, "status": "DONE"})
+        if rota == "/invoices":
+            self.ultima_nota = self._id("inv")
+            return httpx.Response(200, json={"id": self.ultima_nota, "status": "SCHEDULED"})
         if rota == "/accounts":
             return httpx.Response(200, json={"walletId": self._id("wal"), "apiKey": "nao-guardar"})
         return httpx.Response(404, json={"errors": [{"description": "rota desconhecida"}]})
@@ -55,7 +58,9 @@ def asaas(client, monkeypatch):
     falso = AsaasFalso()
     config = Config(api_key="chave-principal", url="https://asaas.teste/v3", carteira_escrow="wal_escrow",
                     chave_escrow="chave-escrow", token_webhook=TOKEN_WEBHOOK)
-    gw = Asaas(config, transporte=httpx.MockTransport(falso))
+    fiscal = ConfigFiscal("10.05", "Intermediação de negócios", iss=5.0)
+    gw = Asaas(config, transporte=httpx.MockTransport(falso), fiscal=fiscal)
+    falso.gw = gw
     app.dependency_overrides[obter_gateway] = lambda: gw
     monkeypatch.setattr("gridt.gateway.configurado", lambda: True)
     return falso
@@ -90,6 +95,13 @@ def _webhook(client, evento, recurso_id, token=TOKEN_WEBHOOK, evento_id=None):
 
 def _gateway_id(client, gestor):
     return client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["link_pagamento"].rsplit("/", 1)[1]
+
+
+def _informar_nota(client, tec, numero="123"):
+    nota = client.get(f"/tecnicos/{tec['id']}/notas", headers=tec["h"]).json()[0]
+    r = client.post(f"/notas/{nota['id']}/informar", headers=tec["h"], json={"numero": numero})
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def _os_paga(client, relogio, asaas):
@@ -143,6 +155,7 @@ def test_os_avulsa_gera_cobranca_com_split_e_webhook_concilia(client, relogio, a
     assert _webhook(client, "PAYMENT_RECEIVED", gateway_id).status_code == 200
     _webhook(client, "PAYMENT_OVERDUE", gateway_id)  # atrasado: não pode desfazer o pagamento
     assert client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["status"] == "PAGA"
+    _informar_nota(client, tec)
 
     # 90 dias depois, a retenção sai do escrow (com a chave da subconta de escrow) para o técnico.
     relogio.t += timedelta(days=91)
@@ -261,6 +274,8 @@ def test_chargeback_depois_de_paga_segura_o_escrow(client, relogio, asaas):
 
     relogio.t += timedelta(days=91)
     admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    tec_h = entrar(client, "tec333444550001@x.com")
+    _informar_nota(client, {"id": 1, "h": tec_h})
     assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 0
 
     _webhook(client, "PAYMENT_RECEIVED", gid)  # disputa vencida pela gridT
@@ -269,6 +284,7 @@ def test_chargeback_depois_de_paga_segura_o_escrow(client, relogio, asaas):
 
 def test_transferencia_que_falha_volta_para_a_fila(client, relogio, asaas):
     gestor, tec, _, _ = _os_paga(client, relogio, asaas)
+    _informar_nota(client, tec)
     relogio.t += timedelta(days=91)
     admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
     assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
@@ -293,3 +309,67 @@ def test_split_sem_margem_para_a_tarifa_nao_e_enviado():
         assert "tarifa" in str(e)
     else:
         raise AssertionError("deveria recusar")
+
+
+
+# ---------- Notas fiscais ----------
+
+def test_pagamento_gera_nota_da_gridt_e_pendencia_do_tecnico(client, relogio, asaas):
+    gestor, tec, c, os_ = _os_paga(client, relogio, asaas)
+    pg = os_["pagamento"]
+
+    _, nf = asaas.de("/invoices")[0]
+    assert nf["customer"].startswith("cus_") and nf["value"] == pg["taxa_plataforma"] / 100
+    assert nf["municipalServiceCode"] == "10.05" and nf["taxes"]["iss"] == 5.0
+    assert nf["externalReference"].startswith("NF-")
+
+    notas = client.get("/clientes/1/notas", headers=gestor).json()
+    assert {n["tipo"]: n["status"] for n in notas} == {"PLATAFORMA": "AGENDADA", "SERVICO": "AGUARDANDO_EMISSAO"}
+    assert sum(n["valor_centavos"] for n in notas) == c["preco_centavos"]  # notas somam o que o cliente pagou
+
+    # Webhook repetido de pagamento não duplica notas.
+    _webhook(client, "PAYMENT_RECEIVED", _gateway_id(client, gestor))
+    assert len(client.get("/clientes/1/notas", headers=gestor).json()) == 2 and len(asaas.de("/invoices")) == 1
+
+    # A prefeitura autoriza a nota da gridT.
+    body = {"id": "evt_auth", "event": "INVOICE_AUTHORIZED",
+            "invoice": {"id": asaas.ultima_nota, "number": "4521", "pdfUrl": "https://nf.exemplo/4521.pdf"}}
+    r = client.post("/webhooks/asaas", headers={"asaas-access-token": TOKEN_WEBHOOK}, json=body)
+    assert r.json()["resultado"] == "nota_atualizada"
+    inv = next(n for n in client.get("/clientes/1/notas", headers=gestor).json() if n["tipo"] == "PLATAFORMA")
+    assert (inv["status"], inv["numero"], inv["pdf_url"]) == ("AUTORIZADA", "4521", "https://nf.exemplo/4521.pdf")
+
+
+def test_tecnico_recebe_dados_para_emitir_e_informa_a_nota(client, relogio, admin, asaas):
+    gestor, tec, c, os_ = _os_paga(client, relogio, asaas)
+    nota = client.get(f"/tecnicos/{tec['id']}/notas", headers=tec["h"]).json()[0]
+    assert nota["tomador"]["razao_social"] == "Rede Café SP" and nota["tomador"]["email"] == "gestor@cafe.com"
+    assert nota["codigo_servico_sugerido"] == "14.01"
+    assert nota["valor_centavos"] == os_["pagamento"]["repasse_tecnico"]
+    assert f"OS #{c['id']}" in nota["descricao"]
+
+    assert client.post(f"/notas/{nota['id']}/informar", headers=gestor, json={"numero": "1"}).status_code == 403
+    ruim = client.post(f"/notas/{nota['id']}/informar", headers=tec["h"], json={"numero": "1", "chave_acesso": "123"})
+    assert ruim.status_code == 422
+
+    # Sem a nota do técnico, a retenção não sai do escrow.
+    relogio.t += timedelta(days=91)
+    admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    tec["h"] = entrar(client, "tec333444550001@x.com")
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 0
+    r = client.post(f"/notas/{nota['id']}/informar", headers=tec["h"], json={"numero": "77", "chave_acesso": "3" * 50})
+    assert r.json()["status"] == "AUTORIZADA" and r.json()["chave_acesso"] == "3" * 50
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
+
+
+def test_sem_dados_fiscais_a_nota_da_gridt_espera_e_pode_ser_reenviada(client, relogio, admin, asaas):
+    fiscal = asaas.gw.fiscal
+    asaas.gw.fiscal = None
+    gestor, _, _, _ = _os_paga(client, relogio, asaas)
+    pend = client.get("/admin/notas", headers=admin, params={"status": "SEM_CONFIGURACAO"}).json()
+    assert len(pend) == 1 and asaas.de("/invoices") == []
+
+    asaas.gw.fiscal = fiscal
+    r = client.post(f"/admin/notas/{pend[0]['id']}/reenviar", headers=admin).json()
+    assert r["status"] == "AGENDADA" and len(asaas.de("/invoices")) == 1
+    assert client.post(f"/admin/notas/{pend[0]['id']}/reenviar", headers=admin).status_code == 409

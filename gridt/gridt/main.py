@@ -521,6 +521,61 @@ def criar_conta_recebimento(tecnico_id: int, dados: s.ContaRecebimentoIn, db: DB
     return tecnico
 
 
+# ---------- Notas fiscais ----------
+
+def _nota(n: m.NotaFiscal) -> dict:
+    emitente = n.tecnico.nome if n.tecnico else "gridT (taxa de intermediação)"
+    return s.NotaOut.model_validate(n).model_dump() | {"emitente": emitente}
+
+
+def _nota_tecnico(db: Session, n: m.NotaFiscal) -> dict:
+    cliente = n.cobranca.cliente
+    gestor = next((x for x in cliente.solicitantes if x.limite_centavos is None), None)
+    email = db.query(m.Usuario.email).filter_by(solicitante_id=gestor.id).scalar() if gestor else None
+    return _nota(n) | {
+        "tomador": {"razao_social": cliente.razao_social, "cnpj": cliente.cnpj, "email": email},
+        "codigo_servico_sugerido": financeiro.CODIGO_SERVICO_TECNICO,
+        "referencia_cobranca": n.cobranca.referencia,
+    }
+
+
+@app.get("/clientes/{cliente_id}/notas", response_model=list[s.NotaOut], tags=["cliente"])
+def notas_cliente(cliente_id: int, db: DB, u: Usuario):
+    auth.exigir_cliente(u, cliente_id)
+    notas = (db.query(m.NotaFiscal).join(m.Cobranca).filter(m.Cobranca.cliente_id == cliente_id)
+             .order_by(m.NotaFiscal.criada_em.desc(), m.NotaFiscal.tipo).all())
+    return [_nota(n) for n in notas]
+
+
+@app.get("/tecnicos/{tecnico_id}/notas", response_model=list[s.NotaTecnicoOut], tags=["tecnico"])
+def notas_tecnico(tecnico_id: int, db: DB, u: Usuario):
+    auth.exigir_proprio_tecnico(u, tecnico_id)
+    notas = db.query(m.NotaFiscal).filter_by(tecnico_id=tecnico_id).order_by(m.NotaFiscal.criada_em.desc()).all()
+    return [_nota_tecnico(db, n) for n in notas]
+
+
+@app.post("/notas/{nota_id}/informar", response_model=s.NotaOut, tags=["tecnico"])
+def informar_nota(nota_id: int, dados: s.InformarNotaIn, db: DB, t: Agora, u: Usuario):
+    """O técnico informa a NFS-e que emitiu no Emissor Nacional. Libera a retenção da garantia."""
+    return _nota(financeiro.informar_nota_tecnico(db, nota_id, auth.tecnico_id(u), dados.numero.strip(),
+                                                  dados.chave_acesso, t))
+
+
+@app.get("/admin/notas", response_model=list[s.NotaOut], tags=["admin"])
+def notas_admin(db: DB, u: Usuario, status: s.StatusNota | None = None):
+    auth.exigir_admin(u)
+    q = db.query(m.NotaFiscal)
+    if status:
+        q = q.filter_by(status=status)
+    return [_nota(n) for n in q.order_by(m.NotaFiscal.criada_em.desc()).all()]
+
+
+@app.post("/admin/notas/{nota_id}/reenviar", response_model=s.NotaOut, tags=["admin"])
+def reenviar_nota(nota_id: int, db: DB, t: Agora, u: Usuario, gw: GW):
+    auth.exigir_admin(u)
+    return _nota(financeiro.emitir_nota_plataforma(db, _exigir_gateway(gw), sv.obter(db, m.NotaFiscal, nota_id), t))
+
+
 @app.post("/webhooks/asaas", tags=["financeiro"])
 async def webhook_asaas(request: Request, db: DB, t: Agora, gw: GW):
     """Notificações de pagamento do Asaas. Responde 200 a eventos que não interessam."""
@@ -536,7 +591,7 @@ async def webhook_asaas(request: Request, db: DB, t: Agora, gw: GW):
     if evento is None:
         return {"ok": True, "resultado": "ignorado"}
     try:
-        resultado = financeiro.processar_evento(db, evento, t)
+        resultado = financeiro.processar_evento(db, evento, t, gw)
     except IntegrityError:  # o mesmo evento chegou em paralelo e já foi gravado
         db.rollback()
         resultado = "repetido"

@@ -11,7 +11,9 @@ from .domain.enums import (
     StatusChamado,
     StatusCobranca,
     StatusEscrow,
+    StatusNota,
     TipoEvidencia,
+    TipoNota,
     Urgencia,
 )
 
@@ -338,3 +340,39 @@ class EscrowOut(BaseModel):
     liberados: list[PagamentoOut]
     transferencias_feitas: int = 0
     transferencias_com_erro: int = 0
+
+
+class NotaOut(Saida):
+    id: int
+    cobranca_id: int
+    tipo: TipoNota
+    emitente: str = ""
+    tecnico_id: int | None
+    valor_centavos: int
+    descricao: str
+    status: StatusNota
+    numero: str | None
+    chave_acesso: str | None
+    pdf_url: str | None
+    erro: str | None
+    criada_em: datetime
+    emitida_em: datetime | None
+
+
+class Tomador(BaseModel):
+    razao_social: str
+    cnpj: str
+    email: str | None
+
+
+class NotaTecnicoOut(NotaOut):
+    """O que o técnico precisa para emitir a nota no Emissor Nacional de NFS-e."""
+
+    tomador: Tomador
+    codigo_servico_sugerido: str
+    referencia_cobranca: str
+
+
+class InformarNotaIn(BaseModel):
+    numero: str = Field(min_length=1, max_length=32)
+    chave_acesso: str | None = Field(None, pattern=r"^\d{50}$", description="Chave de acesso de 50 dígitos da NFS-e nacional")

@@ -71,3 +71,18 @@ class StatusCobranca(StrEnum):
     VENCIDA = "VENCIDA"
     ESTORNADA = "ESTORNADA"
     CANCELADA = "CANCELADA"
+
+
+class TipoNota(StrEnum):
+    PLATAFORMA = "PLATAFORMA"  # taxa de intermediação, emitida pela gridT
+    SERVICO = "SERVICO"  # serviço técnico, emitida pelo técnico (MEI/PJ)
+
+
+class StatusNota(StrEnum):
+    AGUARDANDO_EMISSAO = "AGUARDANDO_EMISSAO"  # plataforma: falta enviar; técnico: falta emitir
+    SEM_CONFIGURACAO = "SEM_CONFIGURACAO"  # dados fiscais da gridT não configurados
+    ERRO_ENVIO = "ERRO_ENVIO"
+    AGENDADA = "AGENDADA"  # enviada ao gateway, aguardando a prefeitura
+    AUTORIZADA = "AUTORIZADA"
+    ERRO = "ERRO"  # recusada pela prefeitura
+    CANCELADA = "CANCELADA"

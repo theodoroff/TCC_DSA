@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .domain import cobranca as plano
-from .domain.enums import StatusChamado, StatusCobranca, StatusEscrow
+from .domain.enums import StatusChamado, StatusCobranca, StatusEscrow, StatusNota, TipoNota
 from .gateway import ErroGateway, Evento, Gateway
 from .services import RegraNegocio, obter
 
@@ -121,7 +121,7 @@ def enviar(session: Session, gw: Gateway, cobranca: m.Cobranca) -> m.Cobranca:
     return cobranca
 
 
-def processar_evento(session: Session, evento: Evento, agora: datetime) -> str:
+def processar_evento(session: Session, evento: Evento, agora: datetime, gw: Gateway | None = None) -> str:
     """Aplica um evento do gateway uma única vez. Retorna o que foi feito, para o log."""
     if session.get(m.EventoGateway, evento.id):
         return "repetido"
@@ -136,6 +136,11 @@ def processar_evento(session: Session, evento: Evento, agora: datetime) -> str:
             resultado = "transferencia_reaberta"
         elif pagamento:
             resultado = "transferencia_confirmada"
+        session.commit()
+        return resultado
+
+    if evento.tipo == "NOTA":
+        resultado = _aplicar_nota(session, evento, agora)
         session.commit()
         return resultado
 
@@ -154,7 +159,108 @@ def processar_evento(session: Session, evento: Evento, agora: datetime) -> str:
     else:
         resultado = "fora_de_ordem"
     session.commit()
+    if cobranca.status == StatusCobranca.PAGA and gw is not None:
+        gerar_notas(session, gw, cobranca, agora)
     return resultado
+
+
+# ---------- Notas fiscais ----------
+#
+# Cada cobrança paga gera uma nota da gridT (soma das taxas) e uma por técnico (soma do que é
+# dele: repasse + retenção). A soma das notas é o valor pago pelo cliente, e a gridT só é
+# tributada sobre a própria taxa (PRD, risco 2).
+#
+# A nota do técnico é emitida por ele no Emissor Nacional de NFS-e e informada no app: emitir
+# em nome da subconta dele pela API exige operação BaaS aprovada pelo Asaas.
+
+CODIGO_SERVICO_TECNICO = "14.01"  # LC 116: manutenção e conservação de máquinas e equipamentos. Confirmar com a contabilidade.
+
+
+def gerar_notas(session: Session, gw: Gateway, cobranca: m.Cobranca, agora: datetime) -> list[m.NotaFiscal]:
+    if cobranca.notas:
+        return cobranca.notas  # idempotente: o webhook de pagamento pode chegar repetido
+    ordens = ", ".join(f"#{p.chamado_id}" for p in cobranca.pagamentos)
+    taxa = sum(p.taxa_plataforma for p in cobranca.pagamentos)
+    plataforma = m.NotaFiscal(
+        cobranca=cobranca, tipo=TipoNota.PLATAFORMA, valor_centavos=taxa, criada_em=agora,
+        status=StatusNota.AGUARDANDO_EMISSAO,
+        descricao=f"Intermediação de serviços de manutenção técnica pela plataforma gridT. OS {ordens}.",
+    )
+    session.add(plataforma)
+    por_tecnico: dict[int, list[m.Pagamento]] = {}
+    for p in cobranca.pagamentos:
+        por_tecnico.setdefault(p.tecnico_id, []).append(p)
+    for tecnico_id, pags in por_tecnico.items():
+        session.add(m.NotaFiscal(
+            cobranca=cobranca, tipo=TipoNota.SERVICO, tecnico_id=tecnico_id, criada_em=agora,
+            valor_centavos=sum(p.repasse_tecnico for p in pags), status=StatusNota.AGUARDANDO_EMISSAO,
+            descricao="Manutenção técnica: " + "; ".join(
+                f"OS #{p.chamado_id} {p.chamado.ativo.descricao} ({p.chamado.ativo.filial})" for p in pags),
+        ))
+    session.commit()
+    emitir_nota_plataforma(session, gw, plataforma, agora)
+    return cobranca.notas
+
+
+def emitir_nota_plataforma(session: Session, gw: Gateway, nota: m.NotaFiscal, agora: datetime) -> m.NotaFiscal:
+    if nota.tipo != TipoNota.PLATAFORMA:
+        raise RegraNegocio("A nota do técnico é emitida por ele")
+    if nota.status not in {StatusNota.AGUARDANDO_EMISSAO, StatusNota.SEM_CONFIGURACAO,
+                           StatusNota.ERRO_ENVIO, StatusNota.ERRO}:
+        raise RegraNegocio(f"Nota já enviada (status {nota.status.value})")
+    if getattr(gw, "fiscal", None) is None:
+        nota.status, nota.erro = StatusNota.SEM_CONFIGURACAO, "Configure os dados fiscais da gridT (GRIDT_NF_*)"
+        session.commit()
+        return nota
+    cobranca = nota.cobranca
+    try:
+        agendada = gw.emitir_nota(
+            cobranca.cliente.gateway_cliente_id, nota.valor_centavos, nota.descricao,
+            f"Referente à cobrança {cobranca.referencia}. O serviço técnico é faturado pelo(s) técnico(s) em nota própria.",
+            f"NF-{nota.id}", agora.date(),
+        )
+    except ErroGateway as e:
+        nota.status, nota.erro = StatusNota.ERRO_ENVIO, str(e)
+        session.commit()
+        return nota
+    nota.gateway_id, nota.status, nota.erro = agendada.id, agendada.status, None
+    session.commit()
+    return nota
+
+
+def _aplicar_nota(session: Session, evento: Evento, agora: datetime) -> str:
+    nota = session.scalar(select(m.NotaFiscal).where(m.NotaFiscal.gateway_id == evento.recurso_id))
+    if nota is None:
+        return "ignorado"
+    if nota.status in {StatusNota.AUTORIZADA, StatusNota.CANCELADA} and evento.status_nota != StatusNota.CANCELADA:
+        return "fora_de_ordem"
+    nota.status = evento.status_nota
+    if evento.status_nota == StatusNota.AUTORIZADA:
+        nota.numero, nota.pdf_url, nota.emitida_em, nota.erro = evento.numero, evento.pdf_url, agora, None
+    elif evento.status_nota == StatusNota.ERRO:
+        nota.erro = evento.mensagem or "Erro na emissão pela prefeitura"
+    return "nota_atualizada"
+
+
+def informar_nota_tecnico(session: Session, nota_id: int, tecnico_id: int, numero: str,
+                          chave_acesso: str | None, agora: datetime) -> m.NotaFiscal:
+    nota = obter(session, m.NotaFiscal, nota_id)
+    if nota.tipo != TipoNota.SERVICO or nota.tecnico_id != tecnico_id:
+        raise RegraNegocio("Nota de outro emitente", 403)
+    if nota.status == StatusNota.CANCELADA:
+        raise RegraNegocio("Nota cancelada")
+    nota.numero, nota.chave_acesso = numero, chave_acesso
+    nota.status, nota.emitida_em, nota.erro = StatusNota.AUTORIZADA, agora, None
+    session.commit()
+    return nota
+
+
+def _nota_do_tecnico_emitida(p: m.Pagamento) -> bool:
+    cobranca = p.cobranca
+    return cobranca is not None and any(
+        n.tipo == TipoNota.SERVICO and n.tecnico_id == p.tecnico_id and n.status == StatusNota.AUTORIZADA
+        for n in cobranca.notas
+    )
 
 
 def movimentar_escrow(session: Session, gw: Gateway) -> dict:
@@ -181,7 +287,8 @@ def movimentar_escrow(session: Session, gw: Gateway) -> dict:
         chamado = p.chamado
         if chamado.garantia_de_id is None:
             # Liberação da retenção ao próprio técnico após 90 dias sem reatendimento.
-            if p.status_escrow == StatusEscrow.LIBERADO and p.retencao_escrow > 0 and _paga(p):
+            if (p.status_escrow == StatusEscrow.LIBERADO and p.retencao_escrow > 0 and _paga(p)
+                    and _nota_do_tecnico_emitida(p)):
                 transferir(p, chamado.tecnico.carteira_id, p.retencao_escrow)
         elif p.repasse_tecnico > 0:
             # Reatendimento por outro técnico: recebe a retenção do original, se ela entrou.

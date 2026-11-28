@@ -91,6 +91,31 @@ Cobrança contestada (estorno em andamento ou chargeback) segura a retenção no
 disputa acabar. Cobrança excluída e restaurada no Asaas perde o split: o sistema registra o alerta
 na cobrança e o repasse dela precisa ser feito à mão.
 
+## Notas fiscais
+
+Cada cobrança paga gera duas notas, que somadas dão o valor pago pelo cliente:
+
+| Nota | Emitente | Valor | Como sai |
+| --- | --- | --- | --- |
+| Taxa de intermediação | gridT | soma das taxas da cobrança | automática pelo Asaas (`POST /v3/invoices`, avulsa ao cliente); status chega por webhook `INVOICE_*` |
+| Serviço técnico | cada técnico | repasse + retenção dele | o técnico emite no Emissor Nacional de NFS-e com os dados que o app mostra e informa o número |
+
+A retenção de 8% só sai do escrow depois que o técnico informa a nota daquele serviço.
+
+Por que o técnico emite a própria nota: emitir pela API em nome da subconta dele exige usar a
+chave de API da subconta, e o Asaas só mantém essas chaves para operações enquadradas como
+**BaaS** ou subcontas de filiais com o mesmo prefixo de CNPJ. A mesma regra vale para a chave da
+**subconta de escrow**: depois do período de avaliação, ela precisa desse enquadramento ou de uma
+filial da gridT. Conversa comercial com o Asaas antes de produção.
+
+**Definir com a contabilidade antes de produção** (configurado por `GRIDT_NF_*`, ver `gridt/gateway.py`):
+- [ ] código de serviço da nota da gridT (intermediação) e alíquotas no regime da empresa
+- [ ] código sugerido ao técnico (`14.01`, manutenção de máquinas e equipamentos) e se MEI pode prestar cada categoria
+- [ ] se a nota do técnico deve ser pelo repasse (modelo atual) ou pelo valor cheio do serviço
+
+Sem os dados fiscais configurados, a nota da gridT fica em `SEM_CONFIGURACAO` e sai depois com
+`POST /admin/notas/{id}/reenviar`.
+
 ## Perfis e acesso
 
 | Perfil | Como nasce | Pode |
@@ -134,7 +159,7 @@ cada módulo de `domain/`: são a "tabela v1" do piloto e devem ser calibrados c
 ## Ainda não feito (próximos passos)
 
 1. **App nativo** (React Native) para o técnico: câmera garantida, push e GPS em segundo plano.
-2. **NFS-e**: nota do serviço emitida em nome do técnico e nota da taxa pela gridT.
+2. **Enquadramento BaaS no Asaas**: emitir a nota do técnico automaticamente e manter a chave do escrow.
 3. **Armazenamento das fotos em nuvem** (S3) no lugar do disco local; upload de documentos das certificações.
 4. **Notificações** de oferta ao técnico (push/WhatsApp) e expiração de ofertas.
 5. **Conta**: recuperação de senha por e-mail, troca de senha e limite de tentativas de login.

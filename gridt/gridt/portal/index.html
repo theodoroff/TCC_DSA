@@ -237,6 +237,7 @@ a.btn { text-decoration: none; display: inline-block; }
         <button class="btn no-print" onclick="window.print()">Imprimir</button>
       </div>
       <div id="cobrancas"></div>
+      <div id="notas"></div>
       <div id="fatura"></div>
     </section>
 
@@ -671,8 +672,37 @@ async function carregarCobrancas() {
   } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
 }
 
+const NOTA = {
+  AGUARDANDO_EMISSAO: ["A emitir", ""], SEM_CONFIGURACAO: ["A emitir", ""], ERRO_ENVIO: ["A emitir", ""],
+  AGENDADA: ["Na prefeitura", "b-info"], AUTORIZADA: ["Emitida", "b-good"], ERRO: ["Em correção", "b-warn"], CANCELADA: ["Cancelada", ""],
+};
+
+async function carregarNotas() {
+  const el = $("#notas");
+  try {
+    const lista = await api(`/clientes/${S.eu.cliente_id}/notas`);
+    if (!lista.length) { el.innerHTML = ""; return; }
+    el.innerHTML = `
+      <div class="card scroll" style="margin-bottom:16px">
+        <table class="tbl">
+          <thead><tr><th colspan="5">Notas fiscais</th></tr>
+            <tr><th>Emitente</th><th>Serviço</th><th>Situação</th><th>Número</th><th class="num">Valor</th></tr></thead>
+          <tbody>${lista.map((n) => `<tr>
+            <td>${esc(n.emitente)}</td>
+            <td class="small">${esc(n.descricao)}</td>
+            <td><span class="badge ${NOTA[n.status][1]}">${NOTA[n.status][0]}</span></td>
+            <td>${n.pdf_url ? `<a href="${esc(n.pdf_url)}" target="_blank" rel="noopener">${esc(n.numero || "PDF")}</a>`
+              : esc(n.numero || "—")}${n.chave_acesso ? `<div class="small muted" style="word-break:break-all">${esc(n.chave_acesso)}</div>` : ""}</td>
+            <td class="num">${brl(n.valor_centavos)}</td></tr>`).join("")}</tbody>
+        </table>
+        <p class="small muted" style="padding:0 12px">Cada serviço tem duas notas: a do técnico, pelo serviço, e a da gridT, só pela taxa de intermediação. Juntas somam o valor pago.</p>
+      </div>`;
+  } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+
 async function carregarFatura() {
   carregarCobrancas();
+  carregarNotas();
   const [a, m] = $("#f-mes").value.split("-").map(Number);
   const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
   const el = $("#fatura");

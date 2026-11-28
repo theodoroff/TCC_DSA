@@ -1,1 +1,674 @@
-<!doctype html><title>gridT</title>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gridT · Portal do Cliente</title>
+<style>
+:root {
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f0f2f5; --line: #e1e4e9;
+  --text: #16191f; --muted: #5d6573; --accent: #0b6e69; --accent-ink: #ffffff; --accent-soft: #e3f2f1;
+  --warn: #9a5b00; --warn-soft: #fdf1dc; --bad: #b42318; --bad-soft: #fde8e6;
+  --good: #1a7f37; --good-soft: #e3f4e8; --info: #1f5fbf; --info-soft: #e4edfb;
+  --radius: 10px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1115; --surface: #171a20; --surface-2: #1e222a; --line: #2a2f39;
+    --text: #e8eaee; --muted: #9aa3b2; --accent: #3fb8af; --accent-ink: #0b1514; --accent-soft: #15302e;
+    --warn: #f0b35a; --warn-soft: #33270f; --bad: #f2867c; --bad-soft: #3a1714;
+    --good: #6fd08c; --good-soft: #13301c; --info: #8cb4f5; --info-soft: #172640;
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3 { margin: 0; line-height: 1.25; }
+h2 { font-size: 20px; } h3 { font-size: 16px; }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+.hidden { display: none !important; }
+
+/* Layout */
+.top { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.top-in { max-width: 1080px; margin: 0 auto; padding: 12px 16px; display: flex; align-items: center; gap: 16px; }
+.brand { font-weight: 700; font-size: 20px; letter-spacing: -.02em; }
+.brand b { color: var(--accent); }
+.who { margin-left: auto; text-align: right; font-size: 13px; }
+.tabs { max-width: 1080px; margin: 0 auto; padding: 0 16px; display: flex; gap: 4px; overflow-x: auto; }
+.tab { border: 0; background: none; padding: 10px 12px; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.tab[aria-selected="true"] { color: var(--text); border-color: var(--accent); font-weight: 600; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.head .grow { flex: 1; }
+
+/* Components */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.pad { padding: 20px; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 8px 14px; cursor: pointer; font-weight: 500; }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .55; cursor: not-allowed; }
+label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+input, select, textarea { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 9px 11px; }
+input:focus, select:focus, textarea:focus, .btn:focus-visible, .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.field { margin-bottom: 16px; }
+.row { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.b-warn { background: var(--warn-soft); color: var(--warn); }
+.b-info { background: var(--info-soft); color: var(--info); }
+.b-good { background: var(--good-soft); color: var(--good); }
+.b-bad { background: var(--bad-soft); color: var(--bad); }
+.b-accent { background: var(--accent-soft); color: var(--accent); }
+.alert { border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 16px; }
+.alert.err { background: var(--bad-soft); color: var(--bad); }
+.alert.warn { background: var(--warn-soft); color: var(--warn); }
+.alert.ok { background: var(--good-soft); color: var(--good); }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 12px; font-size: 13px; cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.empty { text-align: center; padding: 40px 16px; color: var(--muted); }
+
+/* Lista de chamados */
+.list { display: grid; gap: 8px; }
+.item { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; padding: 14px 16px; cursor: pointer; text-align: left; width: 100%; border: 1px solid var(--line); }
+.item:hover { border-color: var(--accent); }
+.item .t { font-weight: 600; }
+.item .v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Urgência */
+.opts { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.opt { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; background: var(--surface); text-align: left; }
+.opt[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.opt strong { display: block; }
+
+/* Cotação */
+.quote { border: 1px dashed var(--line); border-radius: var(--radius); padding: 16px; }
+.price { font-size: 30px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+dl.kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; margin: 12px 0 0; font-size: 14px; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Tabelas */
+.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tbl th, .tbl td { padding: 10px 12px; border-bottom: 1px solid var(--line); text-align: left; }
+.tbl th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tbl tfoot td { font-weight: 700; border-bottom: 0; }
+.scroll { overflow-x: auto; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--surface-2); padding: 1px 6px; border-radius: 4px; }
+
+/* Etapas da OS */
+.steps { display: flex; gap: 4px; margin: 16px 0; }
+.step { flex: 1; font-size: 12px; color: var(--muted); }
+.step::before { content: ""; display: block; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: 6px; }
+.step.done { color: var(--text); } .step.done::before { background: var(--accent); }
+
+/* Painel lateral */
+.scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 10; }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100%); background: var(--surface); z-index: 11; overflow-y: auto; padding: 20px; border-left: 1px solid var(--line); }
+.drawer .close { float: right; }
+.section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+.otp { font-size: 28px; font-weight: 700; letter-spacing: .3em; font-variant-numeric: tabular-nums; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+
+/* Login */
+.login { max-width: 380px; margin: 10vh auto; padding: 0 16px; }
+.login .brand { font-size: 28px; text-align: center; margin-bottom: 4px; }
+
+@media print {
+  .top, .tabs, .no-print { display: none !important; }
+  body { background: #fff; color: #000; } .card { box-shadow: none; border: 0; }
+}
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<section id="v-login" class="login hidden">
+  <div class="brand">grid<b>T</b></div>
+  <p class="muted" style="text-align:center;margin:0 0 24px">Portal do cliente · rede técnica homologada</p>
+  <form id="f-login" class="card pad">
+    <div id="login-erro" class="alert err hidden" role="alert"></div>
+    <div class="field"><label for="l-email">E-mail</label><input id="l-email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="l-senha">Senha</label><input id="l-senha" type="password" autocomplete="current-password" required></div>
+    <button class="btn primary" style="width:100%">Entrar</button>
+  </form>
+</section>
+
+<!-- App -->
+<div id="v-app" class="hidden">
+  <header class="top">
+    <div class="top-in">
+      <div class="brand">grid<b>T</b></div>
+      <div class="who"><div id="who-empresa" style="font-weight:600"></div><div id="who-nome" class="muted"></div></div>
+      <button class="btn" id="b-sair">Sair</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="chamados">Chamados</button>
+      <button class="tab" role="tab" data-tab="novo">Novo chamado</button>
+      <button class="tab" role="tab" data-tab="ativos">Equipamentos</button>
+      <button class="tab" role="tab" data-tab="fatura">Fatura</button>
+      <button class="tab hidden" role="tab" data-tab="equipe" id="tab-equipe">Equipe</button>
+    </nav>
+  </header>
+  <main>
+    <div id="flash" class="hidden" role="status"></div>
+
+    <!-- Chamados -->
+    <section data-view="chamados">
+      <div class="head">
+        <h2 class="grow">Chamados</h2>
+        <button class="btn primary" data-go="novo">Abrir chamado</button>
+      </div>
+      <div class="chips" id="filtros" style="margin-bottom:16px"></div>
+      <div class="list" id="lista-chamados"></div>
+    </section>
+
+    <!-- Novo chamado -->
+    <section data-view="novo" class="hidden">
+      <div class="head"><h2 class="grow">Novo chamado</h2></div>
+      <div class="row" style="align-items:start">
+        <form id="f-novo" class="card pad">
+          <div class="field">
+            <label for="n-ativo">Equipamento</label>
+            <select id="n-ativo" required></select>
+            <div id="n-sem-ativo" class="small muted hidden" style="margin-top:6px">Cadastre um equipamento na aba Equipamentos antes de abrir chamados.</div>
+          </div>
+          <div class="field">
+            <label>Urgência</label>
+            <div class="opts" id="n-urgencia">
+              <button type="button" class="opt" data-v="EMERGENCIAL"><strong>Emergencial</strong><span class="small muted">Operação parada</span></button>
+              <button type="button" class="opt" data-v="MESMO_DIA"><strong>Mesmo dia</strong><span class="small muted">Até o fim do dia</span></button>
+              <button type="button" class="opt" data-v="AGENDADO"><strong>Agendado</strong><span class="small muted">Preventiva ou sem pressa</span></button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="n-complex">Complexidade estimada</label>
+            <select id="n-complex">
+              <option value="BAIXA">Baixa: limpeza, ajuste, inspeção</option>
+              <option value="MEDIA" selected>Média: diagnóstico e troca de componente</option>
+              <option value="ALTA">Alta: falha grave, várias peças</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="n-desc">O que está acontecendo?</label>
+            <textarea id="n-desc" rows="4" required placeholder="Ex.: ar-condicionado do salão parou de gelar, display mostra erro E5."></textarea>
+          </div>
+          <button class="btn primary" id="n-enviar">Abrir chamado</button>
+        </form>
+        <aside class="quote" id="cotacao" aria-live="polite">
+          <p class="muted" style="margin:0">Escolha o equipamento e a urgência para ver o preço.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Equipamentos -->
+    <section data-view="ativos" class="hidden">
+      <div class="head"><h2 class="grow">Equipamentos</h2><button class="btn primary" id="b-novo-ativo">Cadastrar equipamento</button></div>
+      <form id="f-ativo" class="card pad hidden" style="margin-bottom:16px">
+        <div class="row">
+          <div class="field"><label for="a-desc">Descrição</label><input id="a-desc" required placeholder="Split 36k BTU do salão"></div>
+          <div class="field"><label for="a-cat">Categoria</label>
+            <select id="a-cat"><option value="HVAC">Climatização (HVAC)</option><option value="ELETRICA">Elétrica</option><option value="SDAI">Incêndio (SDAI)</option><option value="CFTV">CFTV</option><option value="BMS">Automação (BMS)</option></select></div>
+          <div class="field"><label for="a-filial">Filial / unidade</label><input id="a-filial" required placeholder="Paulista 1000" list="filiais"><datalist id="filiais"></datalist></div>
+        </div>
+        <div class="row">
+          <div class="field"><label for="a-lat">Latitude</label><input id="a-lat" type="number" step="any" required></div>
+          <div class="field"><label for="a-lng">Longitude</label><input id="a-lng" type="number" step="any" required></div>
+          <div class="field"><label>&nbsp;</label><button type="button" class="btn" id="b-geo" style="width:100%">Usar minha localização</button></div>
+        </div>
+        <div class="actions"><button class="btn primary">Salvar</button><button type="button" class="btn" id="b-cancel-ativo">Cancelar</button></div>
+      </form>
+      <div class="card scroll"><table class="tbl" id="tbl-ativos"></table></div>
+    </section>
+
+    <!-- Fatura -->
+    <section data-view="fatura" class="hidden">
+      <div class="head">
+        <h2 class="grow">Fatura</h2>
+        <input type="month" id="f-mes" style="width:auto" aria-label="Mês de referência">
+        <button class="btn no-print" onclick="window.print()">Imprimir</button>
+      </div>
+      <div id="fatura"></div>
+    </section>
+
+    <!-- Equipe -->
+    <section data-view="equipe" class="hidden">
+      <div class="head"><h2 class="grow">Equipe e alçadas</h2></div>
+      <div class="row" style="align-items:start">
+        <div class="card scroll"><table class="tbl" id="tbl-equipe"></table></div>
+        <form id="f-pessoa" class="card pad">
+          <h3 style="margin-bottom:16px">Adicionar solicitante</h3>
+          <div class="field"><label for="p-nome">Nome</label><input id="p-nome" required></div>
+          <div class="field"><label for="p-email">E-mail (login)</label><input id="p-email" type="email" required></div>
+          <div class="field"><label for="p-senha">Senha inicial</label><input id="p-senha" type="text" minlength="8" required></div>
+          <div class="field"><label for="p-limite">Alçada por chamado (R$)</label><input id="p-limite" type="number" min="0" step="10" placeholder="Vazio = sem limite (gestor)"></div>
+          <button class="btn primary">Adicionar</button>
+        </form>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="scrim" class="scrim hidden"></div>
+<aside id="drawer" class="drawer hidden" role="dialog" aria-modal="true" aria-labelledby="d-titulo"></aside>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (n) => Number(n).toLocaleString("pt-BR");
+const brl = (c) => (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const quando = (iso) => iso ? new Date(iso.endsWith("Z") ? iso : iso + "Z").toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }) : "—";
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
+};
+
+const STATUS = {
+  AGUARDANDO_APROVACAO: ["Aguardando aprovação", "b-warn"],
+  ABERTO: ["Buscando técnico", "b-info"],
+  ATRIBUIDO: ["Técnico a caminho", "b-accent"],
+  EM_ATENDIMENTO: ["Em atendimento", "b-accent"],
+  CONCLUIDO: ["Concluído", "b-good"],
+  CANCELADO: ["Cancelado", ""],
+};
+const URG = { EMERGENCIAL: "Emergencial", MESMO_DIA: "Mesmo dia", AGENDADO: "Agendado" };
+const CAT = { HVAC: "Climatização", ELETRICA: "Elétrica", SDAI: "Incêndio", CFTV: "CFTV", BMS: "Automação" };
+const NIVEL = ["", "Transbordo: raio ampliado com bônus", "Parceiro âncora acionado", "Sem técnico no raio: suporte remoto por vídeo"];
+const FILTROS = [
+  ["ativos", "Em andamento", (c) => ["ABERTO", "ATRIBUIDO", "EM_ATENDIMENTO", "AGUARDANDO_APROVACAO"].includes(c.status)],
+  ["aprov", "Aguardando aprovação", (c) => c.status === "AGUARDANDO_APROVACAO"],
+  ["concl", "Concluídos", (c) => c.status === "CONCLUIDO"],
+  ["todos", "Todos", () => true],
+];
+
+const S = { token: store.get("gridt.token"), eu: null, cliente: null, chamados: [], ativos: [], filtro: "ativos", urgencia: null, poll: null };
+
+async function api(path, opts = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (S.token) headers.Authorization = `Bearer ${S.token}`;
+  const r = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined });
+  if (r.status === 401 && S.token) { sair(); throw new Error("Sessão expirada. Entre novamente."); }
+  if (r.status === 204) return null;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const d = data.detail;
+    throw new Error(Array.isArray(d) ? d.map((e) => e.msg).join("; ") : d || `Erro ${r.status}`);
+  }
+  return data;
+}
+
+function flash(msg, tipo = "ok") {
+  const el = $("#flash");
+  el.className = `alert ${tipo}`;
+  el.textContent = msg;
+  clearTimeout(flash.t);
+  flash.t = setTimeout(() => el.classList.add("hidden"), 5000);
+}
+
+// ---------- Sessão ----------
+$("#f-login").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const erro = $("#login-erro");
+  erro.classList.add("hidden");
+  try {
+    const r = await api("/auth/login", { method: "POST", body: { email: $("#l-email").value, senha: $("#l-senha").value } });
+    if (r.usuario.papel !== "CLIENTE") throw new Error("Este portal é para clientes. Técnicos usam o app do técnico.");
+    S.token = r.token;
+    store.set("gridt.token", r.token);
+    await iniciar();
+  } catch (err) { erro.textContent = err.message; erro.classList.remove("hidden"); }
+});
+
+function sair() {
+  if (S.token) fetch("/auth/logout", { method: "POST", headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
+  S.token = null; store.set("gridt.token", null); clearInterval(S.poll);
+  $("#v-app").classList.add("hidden"); $("#v-login").classList.remove("hidden");
+}
+$("#b-sair").addEventListener("click", sair);
+
+const gestor = () => S.eu && S.eu.limite_centavos === null;
+
+async function iniciar() {
+  try {
+    S.eu = await api("/auth/eu");
+    if (S.eu.papel !== "CLIENTE") return sair();
+    S.cliente = await api(`/clientes/${S.eu.cliente_id}`);
+  } catch { return sair(); }
+  $("#who-empresa").textContent = S.cliente.razao_social;
+  $("#who-nome").textContent = `${S.eu.nome} · ${gestor() ? "Gestor" : "Alçada " + brl(S.eu.limite_centavos)}`;
+  $("#tab-equipe").classList.toggle("hidden", !gestor());
+  $("#v-login").classList.add("hidden"); $("#v-app").classList.remove("hidden");
+  await carregarAtivos();
+  irPara(location.hash.slice(1) || "chamados");
+  clearInterval(S.poll);
+  S.poll = setInterval(() => { if (!document.hidden && aba() === "chamados") carregarChamados(); }, 15000);
+}
+
+// ---------- Navegação ----------
+const aba = () => $(".tab[aria-selected='true']")?.dataset.tab;
+function irPara(t) {
+  if (t === "equipe" && !gestor()) t = "chamados";
+  if (!$(`[data-view="${t}"]`)) t = "chamados";
+  $$(".tab").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
+  $$("[data-view]").forEach((v) => v.classList.toggle("hidden", v.dataset.view !== t));
+  history.replaceState(null, "", "#" + t);
+  ({ chamados: carregarChamados, novo: prepararNovo, ativos: renderAtivos, fatura: carregarFatura, equipe: carregarEquipe })[t]();
+}
+$$(".tab").forEach((b) => b.addEventListener("click", () => irPara(b.dataset.tab)));
+document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) irPara(g.dataset.go); });
+
+// ---------- Chamados ----------
+function badge(c) {
+  const [txt, cls] = STATUS[c.status];
+  return `<span class="badge ${cls}">${txt}</span>`;
+}
+
+async function carregarChamados() {
+  try { S.chamados = await api(`/clientes/${S.eu.cliente_id}/chamados`); } catch (e) { return flash(e.message, "err"); }
+  renderChamados();
+  const aberto = $("#drawer").dataset.id;
+  if (aberto && !$("#drawer").classList.contains("hidden")) {
+    const c = S.chamados.find((x) => x.id === +aberto);
+    if (c) abrirDetalhe(c);
+  }
+}
+
+function renderChamados() {
+  $("#filtros").innerHTML = FILTROS.map(([k, txt, f]) =>
+    `<button class="chip" aria-pressed="${S.filtro === k}" data-f="${k}">${txt} · ${S.chamados.filter(f).length}</button>`).join("");
+  $$("#filtros .chip").forEach((b) => b.addEventListener("click", () => { S.filtro = b.dataset.f; renderChamados(); }));
+  const f = FILTROS.find(([k]) => k === S.filtro)[2];
+  const lista = S.chamados.filter(f);
+  $("#lista-chamados").innerHTML = lista.length ? lista.map((c) => `
+    <button class="card item" data-id="${c.id}">
+      <span class="t">#${c.id} · ${esc(c.ativo.descricao)}</span>
+      <span class="v">${c.garantia_de_id ? "Garantia" : brl(c.preco_centavos)}</span>
+      <span class="small muted">${esc(c.ativo.filial)} · ${URG[c.urgencia]} · ${quando(c.aberto_em)}${c.tecnico ? " · " + esc(c.tecnico.nome) : ""}</span>
+      <span>${badge(c)}</span>
+    </button>`).join("") : `<div class="card empty">Nenhum chamado aqui.</div>`;
+  $$("#lista-chamados .item").forEach((b) => b.addEventListener("click", () => abrirDetalhe(S.chamados.find((c) => c.id === +b.dataset.id))));
+}
+
+function etapas(c) {
+  const ordem = ["ABERTO", "ATRIBUIDO", "EM_ATENDIMENTO", "CONCLUIDO"];
+  const i = ordem.indexOf(c.status);
+  const nomes = ["Aberto", "Atribuído", "Em atendimento", "Concluído"];
+  return `<div class="steps">${nomes.map((n, k) => `<div class="step ${k <= i ? "done" : ""}">${n}</div>`).join("")}</div>`;
+}
+
+function abrirDetalhe(c) {
+  const d = $("#drawer");
+  d.dataset.id = c.id;
+  const p = c.detalhe_preco || {};
+  const podeCancelar = ["AGUARDANDO_APROVACAO", "ABERTO", "ATRIBUIDO"].includes(c.status);
+  const podeAprovar = c.status === "AGUARDANDO_APROVACAO" && (gestor() || c.preco_centavos <= S.eu.limite_centavos);
+  const garantiaAte = c.concluido_em ? new Date(new Date(c.concluido_em + "Z").getTime() + 90 * 864e5) : null;
+  const podeGarantia = c.status === "CONCLUIDO" && garantiaAte > new Date();
+  d.innerHTML = `
+    <button class="btn close" id="d-fechar" aria-label="Fechar">Fechar</button>
+    <p class="small muted" style="margin:0">Chamado #${c.id}${c.garantia_de_id ? ` · garantia do #${c.garantia_de_id}` : ""}</p>
+    <h2 id="d-titulo" style="margin:4px 0 8px">${esc(c.ativo.descricao)}</h2>
+    <div>${badge(c)} <span class="badge">${URG[c.urgencia]}</span> <span class="badge">${CAT[c.ativo.categoria]}</span></div>
+    ${c.status !== "CANCELADO" && c.status !== "AGUARDANDO_APROVACAO" ? etapas(c) : ""}
+    ${c.nivel_contingencia ? `<div class="alert warn" style="margin-top:12px">${NIVEL[c.nivel_contingencia]}</div>` : ""}
+    <p style="white-space:pre-wrap">${esc(c.descricao)}</p>
+    <dl class="kv">
+      <dt>Filial</dt><dd>${esc(c.ativo.filial)}</dd>
+      <dt>Aberto em</dt><dd>${quando(c.aberto_em)}</dd>
+      ${c.tecnico ? `<dt>Técnico</dt><dd>${esc(c.tecnico.nome)}</dd>` : ""}
+      ${c.checkin_em ? `<dt>Chegada (check-in)</dt><dd>${quando(c.checkin_em)}</dd>` : ""}
+      ${c.concluido_em ? `<dt>Concluído em</dt><dd>${quando(c.concluido_em)}</dd>` : ""}
+      ${garantiaAte ? `<dt>Garantia até</dt><dd>${garantiaAte.toLocaleDateString("pt-BR")}</dd>` : ""}
+    </dl>
+    ${["ATRIBUIDO", "EM_ATENDIMENTO"].includes(c.status) ? `
+      <div class="section">
+        <h3>Código de conclusão</h3>
+        <p class="small muted" style="margin:4px 0 12px">Informe ao técnico só quando o serviço estiver pronto. Sem ele a OS não fecha.</p>
+        <div id="d-otp"><button class="btn" id="d-ver-otp">Mostrar código</button></div>
+      </div>` : ""}
+    <div class="section">
+      <h3>Valor</h3>
+      ${c.garantia_de_id ? `<p class="muted">Reatendimento em garantia, sem custo.</p>` : `
+      <div class="price" style="margin-top:8px">${brl(c.preco_centavos)}</div>
+      <dl class="kv">
+        <dt>Base da categoria</dt><dd>${brl(p.base)}</dd>
+        <dt>Complexidade</dt><dd>× ${num(p.fator_complexidade)}</dd>
+        <dt>Urgência</dt><dd>× ${num(p.fator_urgencia)}</dd>
+        ${p.fator_horario > 1 ? `<dt>Fora do horário comercial</dt><dd>× ${num(p.fator_horario)}</dd>` : ""}
+        ${p.deslocamento ? `<dt>Deslocamento</dt><dd>${brl(p.deslocamento)}</dd>` : ""}
+        ${p.bonus_transbordo ? `<dt>Bônus de transbordo</dt><dd>${brl(p.bonus_transbordo)}</dd>` : ""}
+      </dl>`}
+    </div>
+    ${c.status === "CONCLUIDO" ? `
+      <div class="section">
+        <h3>Ordem de serviço</h3>
+        <p style="white-space:pre-wrap">${esc(c.laudo || "")}</p>
+        ${c.pecas.length ? `<p class="small"><strong>Peças:</strong> ${c.pecas.map(esc).join(", ")}</p>` : ""}
+        <p class="small"><strong>Evidências:</strong> ${c.evidencias.map((e) => `${e.tipo === "ANTES" ? "antes" : "depois"} (${quando(e.capturada_em)})`).join(" · ") || "—"}</p>
+      </div>` : ""}
+    <div id="d-erro" class="alert err hidden" role="alert" style="margin-top:16px"></div>
+    <div class="actions">
+      ${podeAprovar ? `<button class="btn primary" data-acao="aprovar">Aprovar ${brl(c.preco_centavos)}</button>` : ""}
+      ${c.status === "AGUARDANDO_APROVACAO" && !podeAprovar ? `<span class="small muted">Acima da sua alçada: um gestor precisa aprovar.</span>` : ""}
+      ${c.suporte_remoto && c.status === "ABERTO" ? `<button class="btn" data-acao="rematch">Buscar técnico de novo</button>` : ""}
+      ${podeGarantia ? `<button class="btn" data-acao="garantia">Acionar garantia</button>` : ""}
+      ${podeCancelar ? `<button class="btn danger" data-acao="cancelar">Cancelar chamado</button>` : ""}
+    </div>`;
+  $("#scrim").classList.remove("hidden"); d.classList.remove("hidden");
+  $("#d-fechar").focus();
+  $("#d-fechar").addEventListener("click", fecharDetalhe);
+  $("#d-ver-otp")?.addEventListener("click", async () => {
+    try { const { otp } = await api(`/chamados/${c.id}/otp`); $("#d-otp").innerHTML = `<div class="otp">${esc(otp)}</div>`; }
+    catch (e) { mostrarErro(e); }
+  });
+  $$("[data-acao]", d).forEach((b) => b.addEventListener("click", () => acao(c, b.dataset.acao, b)));
+}
+
+function mostrarErro(e) { const el = $("#d-erro"); el.textContent = e.message; el.classList.remove("hidden"); }
+
+async function acao(c, tipo, botao) {
+  let body;
+  if (tipo === "cancelar" && !confirm(`Cancelar o chamado #${c.id}?`)) return;
+  if (tipo === "garantia") {
+    const descricao = prompt("Descreva o problema que voltou a acontecer:");
+    if (!descricao) return;
+    body = { descricao };
+  }
+  botao.disabled = true;
+  try {
+    const r = await api(`/chamados/${c.id}/${tipo}`, { method: "POST", body });
+    flash({ aprovar: "Chamado aprovado e enviado aos técnicos.", cancelar: "Chamado cancelado.",
+      garantia: `Garantia acionada: chamado #${r.id} aberto sem custo.`, rematch: r.suporte_remoto ? "Ainda sem técnico disponível no raio." : "Técnicos encontrados." }[tipo]);
+    fecharDetalhe(); await carregarChamados();
+  } catch (e) { mostrarErro(e); botao.disabled = false; }
+}
+
+function fecharDetalhe() { $("#drawer").classList.add("hidden"); $("#scrim").classList.add("hidden"); delete $("#drawer").dataset.id; }
+$("#scrim").addEventListener("click", fecharDetalhe);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") fecharDetalhe(); });
+
+// ---------- Novo chamado ----------
+async function carregarAtivos() {
+  S.ativos = await api(`/clientes/${S.eu.cliente_id}/ativos`);
+}
+
+function prepararNovo() {
+  const sel = $("#n-ativo");
+  const porFilial = {};
+  S.ativos.forEach((a) => (porFilial[a.filial] ||= []).push(a));
+  const atual = sel.value;
+  sel.innerHTML = `<option value="">Selecione…</option>` + Object.entries(porFilial).map(([f, as]) =>
+    `<optgroup label="${esc(f)}">${as.map((a) => `<option value="${a.id}">${esc(a.descricao)} (${CAT[a.categoria]})</option>`).join("")}</optgroup>`).join("");
+  sel.value = atual;
+  $("#n-sem-ativo").classList.toggle("hidden", S.ativos.length > 0);
+  $$("#n-urgencia .opt").forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === S.urgencia));
+}
+
+$$("#n-urgencia .opt").forEach((b) => b.addEventListener("click", () => { S.urgencia = b.dataset.v; prepararNovo(); cotar(); }));
+$("#n-ativo").addEventListener("change", cotar);
+$("#n-complex").addEventListener("change", cotar);
+
+function corpoNovo() {
+  return { ativo_id: +$("#n-ativo").value, urgencia: S.urgencia, complexidade: $("#n-complex").value, descricao: $("#n-desc").value.trim() || "-" };
+}
+
+async function cotar() {
+  const q = $("#cotacao");
+  if (!$("#n-ativo").value || !S.urgencia) return;
+  q.innerHTML = `<p class="muted" style="margin:0">Calculando…</p>`;
+  try {
+    const r = await api("/chamados/cotacao", { method: "POST", body: corpoNovo() });
+    const p = r.detalhe_preco;
+    q.innerHTML = `
+      <div class="small muted">Preço estimado</div>
+      <div class="price">${brl(r.preco_centavos)}</div>
+      <dl class="kv">
+        <dt>Base da categoria</dt><dd>${brl(p.base)}</dd>
+        <dt>Complexidade</dt><dd>× ${num(p.fator_complexidade)}</dd>
+        <dt>Urgência</dt><dd>× ${num(p.fator_urgencia)}</dd>
+        ${p.fator_horario > 1 ? `<dt>Fora do horário comercial</dt><dd>× ${num(p.fator_horario)}</dd>` : ""}
+        ${p.deslocamento ? `<dt>Deslocamento</dt><dd>${brl(p.deslocamento)}</dd>` : ""}
+        ${p.bonus_transbordo ? `<dt>Bônus de transbordo</dt><dd>${brl(p.bonus_transbordo)}</dd>` : ""}
+      </dl>
+      <div class="section small">
+        ${r.tecnicos_disponiveis
+          ? `<span class="badge b-good">${r.tecnicos_disponiveis} técnico${r.tecnicos_disponiveis > 1 ? "s" : ""} homologado${r.tecnicos_disponiveis > 1 ? "s" : ""} disponível${r.tecnicos_disponiveis > 1 ? "is" : ""}</span>
+             <span class="muted"> · mais próximo a ${r.distancia_km_mais_proximo.toLocaleString("pt-BR")} km</span>`
+          : `<span class="badge b-warn">Nenhum técnico livre agora</span><p class="muted">O chamado entra em suporte remoto por vídeo e visita prioritária.</p>`}
+        ${r.nivel_contingencia === 1 ? `<p class="muted">Raio ampliado: inclui bônus para o técnico se deslocar.</p>` : ""}
+      </div>
+      ${r.precisa_aprovacao ? `<div class="alert warn" style="margin:12px 0 0">Acima da sua alçada de ${brl(S.eu.limite_centavos)}: o chamado vai para aprovação do gestor antes de ser enviado.</div>` : ""}
+      <p class="small muted" style="margin:12px 0 0">Inclui garantia de 90 dias da mão de obra e seguro de responsabilidade civil.</p>`;
+  } catch (e) { q.innerHTML = `<div class="alert err" style="margin:0">${esc(e.message)}</div>`; }
+}
+
+$("#f-novo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!S.urgencia) return flash("Escolha a urgência.", "warn");
+  const b = $("#n-enviar"); b.disabled = true;
+  try {
+    const c = await api("/chamados", { method: "POST", body: corpoNovo() });
+    flash(c.status === "AGUARDANDO_APROVACAO" ? `Chamado #${c.id} enviado para aprovação do gestor.` :
+      c.suporte_remoto ? `Chamado #${c.id} aberto. Sem técnico livre no raio: nossa equipe fará contato para suporte remoto.` :
+      `Chamado #${c.id} aberto e enviado a ${c.ofertas.length} técnico${c.ofertas.length > 1 ? "s" : ""}.`, c.suporte_remoto ? "warn" : "ok");
+    $("#f-novo").reset(); S.urgencia = null; $("#cotacao").innerHTML = `<p class="muted" style="margin:0">Escolha o equipamento e a urgência para ver o preço.</p>`;
+    S.filtro = "ativos"; irPara("chamados");
+  } catch (err) { flash(err.message, "err"); }
+  b.disabled = false;
+});
+
+// ---------- Equipamentos ----------
+function renderAtivos() {
+  $("#filiais").innerHTML = [...new Set(S.ativos.map((a) => a.filial))].map((f) => `<option value="${esc(f)}">`).join("");
+  $("#tbl-ativos").innerHTML = S.ativos.length ? `
+    <thead><tr><th>Equipamento</th><th>Categoria</th><th>Filial</th><th>Código QR</th><th></th></tr></thead>
+    <tbody>${S.ativos.map((a) => `<tr>
+      <td>${esc(a.descricao)}</td><td>${CAT[a.categoria]}</td><td>${esc(a.filial)}</td>
+      <td><code>${esc(a.codigo_qr)}</code></td>
+      <td class="num"><button class="btn" data-hist="${esc(a.codigo_qr)}">Histórico</button></td></tr>`).join("")}</tbody>`
+    : `<tbody><tr><td class="empty">Nenhum equipamento cadastrado. Cada equipamento recebe um código QR que guarda todo o histórico de manutenção.</td></tr></tbody>`;
+  $$("[data-hist]").forEach((b) => b.addEventListener("click", () => historico(b.dataset.hist)));
+}
+
+async function historico(codigo) {
+  try {
+    const h = await api(`/ativos/qr/${encodeURIComponent(codigo)}`);
+    const d = $("#drawer");
+    d.innerHTML = `
+      <button class="btn close" id="d-fechar">Fechar</button>
+      <p class="small muted" style="margin:0">${esc(h.ativo.filial)} · <code>${esc(h.ativo.codigo_qr)}</code></p>
+      <h2 id="d-titulo" style="margin:4px 0 16px">${esc(h.ativo.descricao)}</h2>
+      ${h.intervencoes.length ? h.intervencoes.map((i) => `
+        <div class="section">
+          <div style="display:flex;justify-content:space-between;gap:8px"><strong>#${i.id}${i.garantia_de_id ? " · garantia" : ""}</strong>${badge(i)}</div>
+          <div class="small muted">${quando(i.concluido_em || i.aberto_em)}</div>
+          <p style="margin:8px 0 0;white-space:pre-wrap">${esc(i.laudo || i.descricao)}</p>
+          ${i.pecas.length ? `<p class="small" style="margin:4px 0 0"><strong>Peças:</strong> ${i.pecas.map(esc).join(", ")}</p>` : ""}
+        </div>`).join("") : `<p class="muted">Nenhuma intervenção registrada.</p>`}`;
+    $("#scrim").classList.remove("hidden"); d.classList.remove("hidden");
+    $("#d-fechar").addEventListener("click", fecharDetalhe);
+  } catch (e) { flash(e.message, "err"); }
+}
+
+$("#b-novo-ativo").addEventListener("click", () => $("#f-ativo").classList.remove("hidden"));
+$("#b-cancel-ativo").addEventListener("click", () => { $("#f-ativo").reset(); $("#f-ativo").classList.add("hidden"); });
+$("#b-geo").addEventListener("click", () => {
+  if (!navigator.geolocation) return flash("Localização indisponível neste navegador.", "warn");
+  navigator.geolocation.getCurrentPosition(
+    (p) => { $("#a-lat").value = p.coords.latitude.toFixed(6); $("#a-lng").value = p.coords.longitude.toFixed(6); },
+    () => flash("Não foi possível obter a localização. Preencha manualmente.", "warn"));
+});
+$("#f-ativo").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const a = await api(`/clientes/${S.eu.cliente_id}/ativos`, { method: "POST", body: {
+      descricao: $("#a-desc").value, categoria: $("#a-cat").value, filial: $("#a-filial").value,
+      lat: +$("#a-lat").value, lng: +$("#a-lng").value } });
+    flash(`Equipamento cadastrado. Código QR: ${a.codigo_qr}`);
+    $("#f-ativo").reset(); $("#f-ativo").classList.add("hidden");
+    await carregarAtivos(); renderAtivos();
+  } catch (err) { flash(err.message, "err"); }
+});
+
+// ---------- Fatura ----------
+const hojeSP = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" });
+$("#f-mes").value = hojeSP().slice(0, 7);
+$("#f-mes").addEventListener("change", carregarFatura);
+
+async function carregarFatura() {
+  const [a, m] = $("#f-mes").value.split("-").map(Number);
+  const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
+  const el = $("#fatura");
+  try {
+    const f = await api(`/clientes/${S.eu.cliente_id}/fatura?inicio=${a}-${String(m).padStart(2, "0")}-01&fim=${fim}`);
+    const mes = new Date(Date.UTC(a, m - 1, 15)).toLocaleDateString("pt-BR", { month: "long", year: "numeric", timeZone: "UTC" });
+    el.innerHTML = `
+      <div class="card pad" style="margin-bottom:16px;display:flex;flex-wrap:wrap;gap:24px;align-items:end">
+        <div><div class="small muted">Total de ${mes}</div><div class="price">${brl(f.total_centavos)}</div></div>
+        <div class="small muted">${f.filiais.reduce((n, x) => n + x.ordens.length, 0)} ordens de serviço · ${f.filiais.length} filia${f.filiais.length === 1 ? "l" : "is"}
+          <br>${esc(S.cliente.razao_social)} · CNPJ ${esc(S.cliente.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"))}</div>
+      </div>
+      ${f.filiais.length ? f.filiais.map((fi) => `
+        <div class="card scroll" style="margin-bottom:16px">
+          <table class="tbl">
+            <thead><tr><th colspan="3">${esc(fi.filial)}</th><th class="num">${brl(fi.subtotal_centavos)}</th></tr>
+              <tr><th>OS</th><th>Equipamento</th><th>Concluída em</th><th class="num">Valor</th></tr></thead>
+            <tbody>${fi.ordens.map((o) => `<tr><td>#${o.chamado_id}</td><td>${esc(o.ativo)}</td><td>${quando(o.concluido_em)}</td>
+              <td class="num">${o.garantia ? "Garantia" : brl(o.valor_centavos)}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>`).join("") : `<div class="card empty">Nenhuma OS concluída neste mês.</div>`}
+      <p class="small muted">As notas fiscais de serviço são emitidas por cada técnico; a gridT emite a nota apenas da taxa de intermediação.</p>`;
+  } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+
+// ---------- Equipe ----------
+async function carregarEquipe() {
+  try {
+    const pessoas = await api(`/clientes/${S.eu.cliente_id}/solicitantes`);
+    $("#tbl-equipe").innerHTML = `<thead><tr><th>Nome</th><th class="num">Alçada por chamado</th></tr></thead>
+      <tbody>${pessoas.map((p) => `<tr><td>${esc(p.nome)}</td><td class="num">${p.limite_centavos === null ? '<span class="badge b-accent">Gestor, sem limite</span>' : brl(p.limite_centavos)}</td></tr>`).join("")}</tbody>`;
+  } catch (e) { flash(e.message, "err"); }
+}
+$("#f-pessoa").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const lim = $("#p-limite").value;
+  try {
+    await api(`/clientes/${S.eu.cliente_id}/solicitantes`, { method: "POST", body: {
+      nome: $("#p-nome").value, email: $("#p-email").value, senha: $("#p-senha").value,
+      limite_centavos: lim === "" ? null : Math.round(+lim * 100) } });
+    flash("Solicitante adicionado. Envie o e-mail e a senha inicial para a pessoa.");
+    $("#f-pessoa").reset(); carregarEquipe();
+  } catch (err) { flash(err.message, "err"); }
+});
+
+// ---------- Início ----------
+if (S.token) iniciar(); else $("#v-login").classList.remove("hidden");
+</script>
+</body>
+</html>

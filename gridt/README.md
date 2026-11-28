@@ -9,12 +9,35 @@ compliance do técnico, OS digital com evidências, split com escrow e faturamen
 ```bash
 cd gridt
 pip install -r requirements.txt
-uvicorn gridt.main:app --reload        # API em http://localhost:8000/docs
+export GRIDT_ADMIN_EMAIL=voce@gridt.com.br GRIDT_ADMIN_SENHA='troque-esta-senha'
+uvicorn gridt.main:app --reload        # portal: http://localhost:8000  ·  API: /docs
 python -m scripts.seed                 # dados de demonstração (outro terminal)
-pytest                                 # 19 testes
+pytest                                 # testes
 ```
 
 O banco padrão é SQLite (`gridt.db`). Para Postgres: `GRIDT_DATABASE_URL=postgresql+psycopg://...`.
+O admin é criado na primeira subida a partir das duas variáveis acima.
+
+Logins da demonstração (senha `demo-gridt-2026`): `gestor@cafedemo.com.br` (gestor, sem
+alçada), `gerente@cafedemo.com.br` (alçada de R$ 600), `climatec@demo.com.br` (técnico).
+
+## Portal do cliente (`/portal`)
+
+Página única, sem build. Chamados com filtro e atualização a cada 15 s; novo chamado com
+cotação ao vivo (preço detalhado, técnicos disponíveis, aviso de alçada); aprovação pelo
+gestor; código de conclusão (OTP); garantia; equipamentos com histórico por QR; fatura mensal
+por filial pronta para imprimir; equipe e alçadas (só o gestor).
+
+## Perfis e acesso
+
+| Perfil | Como nasce | Pode |
+| --- | --- | --- |
+| Cliente gestor | `POST /clientes` (cadastro público) | tudo da própria empresa, cadastrar solicitantes, aprovar qualquer valor |
+| Cliente solicitante | criado pelo gestor | abrir chamados; acima da alçada vão para aprovação |
+| Técnico | `POST /tecnicos` (cadastro público) | ver e aceitar só o que lhe foi ofertado; nunca vê o OTP |
+| Admin | variáveis de ambiente | liberar escrow, marcar parceiro âncora |
+
+Login por `POST /auth/login` → token Bearer de 7 dias (o banco guarda só o hash; senha com scrypt).
 
 ## Ciclo de uma OS
 
@@ -47,10 +70,10 @@ cada módulo de `domain/`: são a "tabela v1" do piloto e devem ser calibrados c
 
 ## Ainda não feito (próximos passos)
 
-1. **Autenticação e perfis** (cliente, técnico, admin). Hoje qualquer chamada vê tudo, inclusive o OTP.
+1. **App do técnico** (aceite, check-in, fotos pela câmera, conclusão com OTP) sobre esta API.
 2. **Integração de pagamento** (Asaas: subcontas e split) e **NFS-e** (técnico e plataforma).
 3. **Upload real de fotos** (S3) com marca d'água; hoje só se registra a URL e os metadados.
 4. **Notificações** de oferta ao técnico (push/WhatsApp) e expiração de ofertas.
-5. **Apps**: portal do cliente (web) e app do técnico (React Native/Flutter) sobre esta API.
+5. **Conta**: recuperação de senha por e-mail, troca de senha e limite de tentativas de login.
 6. **LGPD**: retenção e anonimização de evidências, mascaramento de rostos (PRD seção 11).
 7. Distância por rota (Google Maps/Mapbox) no lugar da linha reta.

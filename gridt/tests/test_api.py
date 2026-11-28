@@ -262,3 +262,21 @@ def test_parceiro_ancora_so_pelo_admin(client, admin):
     t = _tecnico(client, admin, "333444550001", *PAULISTA)
     assert client.patch(f"/admin/tecnicos/{t['id']}", headers=t["h"], json={"parceiro_ancora": True}).status_code == 403
     assert client.patch(f"/admin/tecnicos/{t['id']}", headers=admin, json={"parceiro_ancora": True}).json()["parceiro_ancora"]
+
+
+def test_cotacao_antecipa_preco_e_alcada(client, admin):
+    _, gestor, gerente, ativo = _cenario(client, limite=30_000)
+    _tecnico(client, admin, "333444550001", *PAULISTA)
+    corpo = {"ativo_id": ativo["id"], "urgencia": "MESMO_DIA", "descricao": "x"}
+    cot = client.post("/chamados/cotacao", headers=gerente, json=corpo).json()
+    assert cot["precisa_aprovacao"] is True and cot["tecnicos_disponiveis"] == 1
+    aberto = client.post("/chamados", headers=gerente, json=corpo).json()
+    assert aberto["preco_centavos"] == cot["preco_centavos"]
+    assert aberto["ativo"]["descricao"] == "Split 36k BTU salão" and aberto["tecnico"] is None
+    assert client.post("/chamados/cotacao", headers=gestor, json=corpo).json()["precisa_aprovacao"] is False
+
+
+def test_portal_e_servido(client):
+    assert client.get("/", follow_redirects=False).headers["location"] == "/portal/"
+    r = client.get("/portal/")
+    assert r.status_code == 200 and "Portal do Cliente" in r.text

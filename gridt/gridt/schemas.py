@@ -178,6 +178,18 @@ class PagamentoOut(Saida):
     liberacao_escrow_em: datetime
 
 
+class TecnicoResumo(Saida):
+    id: int
+    nome: str
+
+
+class AtivoResumo(Saida):
+    id: int
+    descricao: str
+    filial: str
+    categoria: Categoria
+
+
 class ChamadoOut(Saida):
     """Visão compartilhada da OS. O OTP fica fora: só o cliente o vê (GET /chamados/{id}/otp)."""
 
@@ -193,6 +205,8 @@ class ChamadoOut(Saida):
     preco_centavos: int
     detalhe_preco: dict
     tecnico_id: int | None
+    tecnico: TecnicoResumo | None
+    ativo: AtivoResumo
     garantia_de_id: int | None
     pecas: list[str]
     laudo: str | None
@@ -252,3 +266,12 @@ class LoginOut(BaseModel):
 
 class AdminTecnicoIn(BaseModel):
     parceiro_ancora: bool
+
+
+class CotacaoOut(BaseModel):
+    preco_centavos: int
+    detalhe_preco: dict
+    nivel_contingencia: int
+    tecnicos_disponiveis: int
+    distancia_km_mais_proximo: float | None
+    precisa_aprovacao: bool

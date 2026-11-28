@@ -85,6 +85,29 @@ def _publicar_ofertas(session: Session, chamado: m.Chamado, resultado: matching.
     chamado.status = StatusChamado.ABERTO
 
 
+def cotar(session: Session, dados, solicitante: m.Solicitante, agora: datetime) -> dict:
+    """Preço e cobertura de rede para um chamado, sem criá-lo."""
+    ativo = obter(session, m.Ativo, dados.ativo_id)
+    if ativo.cliente_id != solicitante.cliente_id:
+        raise RegraNegocio("Ativo não pertence ao cliente do solicitante", 422)
+    resultado = matching.encontrar(
+        ativo.categoria, dados.urgencia, ativo.lat, ativo.lng, _tecnicos_para_match(session, agora.date())
+    )
+    mais_perto = resultado.candidatos[0].distancia_km if resultado.candidatos else 0.0
+    preco = pricing.calcular_preco(
+        ativo.categoria, dados.complexidade, dados.urgencia, agora, mais_perto, resultado.bonus_pct
+    )
+    limite = solicitante.limite_centavos
+    return {
+        "preco_centavos": preco.total,
+        "detalhe_preco": asdict(preco),
+        "nivel_contingencia": int(resultado.nivel),
+        "tecnicos_disponiveis": len(resultado.candidatos),
+        "distancia_km_mais_proximo": round(mais_perto, 1) if resultado.candidatos else None,
+        "precisa_aprovacao": limite is not None and preco.total > limite,
+    }
+
+
 def abrir_chamado(session: Session, dados, solicitante: m.Solicitante, agora: datetime) -> m.Chamado:
     ativo = obter(session, m.Ativo, dados.ativo_id)
     if ativo.cliente_id != solicitante.cliente_id:

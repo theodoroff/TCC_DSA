@@ -275,6 +275,11 @@ def abrir_chamado(dados: s.ChamadoIn, db: DB, t: Agora, u: Usuario):
     return sv.abrir_chamado(db, dados, auth.solicitante(u), t)
 
 
+@app.post("/chamados/cotacao", response_model=s.CotacaoOut, tags=["cliente"])
+def cotar(dados: s.ChamadoIn, db: DB, t: Agora, u: Usuario):
+    return sv.cotar(db, dados, auth.solicitante(u), t)
+
+
 @app.get("/chamados/{chamado_id}", response_model=s.ChamadoOut, tags=["chamado"])
 def ver_chamado(chamado_id: int, db: DB, u: Usuario):
     return _chamado_visivel(db, u, chamado_id)

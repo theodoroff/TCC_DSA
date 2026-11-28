@@ -1,0 +1,55 @@
+from datetime import datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from gridt import db as gdb
+from gridt.main import agora, app
+
+PAULISTA = (-23.5614, -46.6559)
+FARIA_LIMA = (-23.5868, -46.6823)
+
+
+def gerar_cnpj(base12: str) -> str:
+    pesos1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+
+    def dv(parcial, pesos):
+        r = sum(int(n) * p for n, p in zip(parcial, pesos)) % 11
+        return "0" if r < 2 else str(11 - r)
+
+    d1 = dv(base12, pesos1)
+    return base12 + d1 + dv(base12 + d1, [6] + pesos1)
+
+
+class Relogio:
+    def __init__(self, inicio: datetime):
+        self.t = inicio
+
+    def __call__(self) -> datetime:
+        return self.t
+
+
+@pytest.fixture
+def relogio():
+    # Terça-feira, 11h em São Paulo (14h UTC): horário comercial.
+    return Relogio(datetime(2026, 12, 1, 14, 0))
+
+
+@pytest.fixture
+def client(relogio):
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    gdb.Base.metadata.create_all(engine)
+    Sessao = sessionmaker(bind=engine, expire_on_commit=False)
+
+    def sessao():
+        with Sessao() as s:
+            yield s
+
+    app.dependency_overrides[gdb.get_session] = sessao
+    app.dependency_overrides[agora] = relogio
+    with TestClient(app) as c:
+        yield c
+    app.dependency_overrides.clear()

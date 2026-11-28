@@ -1,0 +1,230 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .domain.compliance import somente_digitos
+from .domain.enums import (
+    Categoria,
+    Certificacao,
+    Complexidade,
+    StatusChamado,
+    StatusEscrow,
+    TipoEvidencia,
+    Urgencia,
+)
+
+
+class Saida(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+class _ComCnpj(BaseModel):
+    cnpj: str
+
+    @field_validator("cnpj")
+    @classmethod
+    def _normaliza(cls, v: str) -> str:
+        return somente_digitos(v)
+
+
+# ---------- Cliente ----------
+
+class ClienteIn(_ComCnpj):
+    razao_social: str
+    faturamento_consolidado: bool = False
+
+
+class ClienteOut(Saida):
+    id: int
+    cnpj: str
+    razao_social: str
+    faturamento_consolidado: bool
+
+
+class SolicitanteIn(BaseModel):
+    nome: str
+    limite_centavos: int | None = Field(None, ge=0, description="None = sem limite de alçada")
+
+
+class SolicitanteOut(Saida):
+    id: int
+    cliente_id: int
+    nome: str
+    limite_centavos: int | None
+
+
+class AtivoIn(BaseModel):
+    categoria: Categoria
+    descricao: str
+    filial: str
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+class AtivoOut(Saida):
+    id: int
+    cliente_id: int
+    codigo_qr: str
+    categoria: Categoria
+    descricao: str
+    filial: str
+    lat: float
+    lng: float
+
+
+class IntervencaoOut(Saida):
+    id: int
+    status: StatusChamado
+    descricao: str
+    laudo: str | None
+    pecas: list[str]
+    tecnico_id: int | None
+    aberto_em: datetime
+    concluido_em: datetime | None
+    garantia_de_id: int | None
+
+
+class HistoricoAtivoOut(BaseModel):
+    ativo: AtivoOut
+    intervencoes: list[IntervencaoOut]
+
+
+# ---------- Técnico ----------
+
+class TecnicoIn(_ComCnpj):
+    nome: str
+    categorias: list[Categoria]
+    parceiro_ancora: bool = False
+
+
+class TecnicoOut(Saida):
+    id: int
+    cnpj: str
+    nome: str
+    categorias: list[Categoria]
+    parceiro_ancora: bool
+    disponivel: bool
+    lat: float | None
+    lng: float | None
+
+
+class CertificacaoIn(BaseModel):
+    tipo: Certificacao
+    numero: str
+    validade: date
+
+
+class CertificacaoOut(Saida):
+    id: int
+    tipo: Certificacao
+    numero: str
+    validade: date
+
+
+class ComplianceOut(BaseModel):
+    tecnico_id: int
+    categoria: Categoria
+    homologado: bool
+    pendencias: list[str]
+
+
+class PresencaIn(BaseModel):
+    disponivel: bool
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+# ---------- Chamado / OS ----------
+
+class ChamadoIn(BaseModel):
+    solicitante_id: int
+    ativo_id: int
+    urgencia: Urgencia
+    complexidade: Complexidade = Complexidade.MEDIA
+    descricao: str
+
+
+class OfertaOut(Saida):
+    tecnico_id: int
+    distancia_km: float
+    recusada: bool
+
+
+class EvidenciaOut(Saida):
+    id: int
+    tipo: TipoEvidencia
+    url: str
+    lat: float
+    lng: float
+    capturada_em: datetime
+
+
+class PagamentoOut(Saida):
+    valor_cliente: int
+    taxa_plataforma: int
+    seguro_rc: int
+    repasse_tecnico: int
+    repasse_imediato: int
+    retencao_escrow: int
+    status_escrow: StatusEscrow
+    liberacao_escrow_em: datetime
+
+
+class ChamadoOut(Saida):
+    """Visão compartilhada da OS. O OTP fica fora: só o cliente o vê (GET /chamados/{id}/otp)."""
+
+    id: int
+    ativo_id: int
+    solicitante_id: int
+    urgencia: Urgencia
+    complexidade: Complexidade
+    descricao: str
+    status: StatusChamado
+    nivel_contingencia: int
+    suporte_remoto: bool
+    preco_centavos: int
+    detalhe_preco: dict
+    tecnico_id: int | None
+    garantia_de_id: int | None
+    pecas: list[str]
+    laudo: str | None
+    aberto_em: datetime
+    atribuido_em: datetime | None
+    checkin_em: datetime | None
+    concluido_em: datetime | None
+    ofertas: list[OfertaOut]
+    evidencias: list[EvidenciaOut]
+    pagamento: PagamentoOut | None
+
+
+class TecnicoRef(BaseModel):
+    tecnico_id: int
+
+
+class AprovacaoIn(BaseModel):
+    aprovador_id: int
+
+
+class CheckinIn(TecnicoRef):
+    lat: float
+    lng: float
+
+
+class EvidenciaIn(TecnicoRef):
+    tipo: TipoEvidencia
+    url: str
+    lat: float
+    lng: float
+    capturada_em: datetime
+    origem: Literal["CAMERA", "GALERIA"]
+
+
+class ConclusaoIn(TecnicoRef):
+    otp: str
+    laudo: str
+    pecas: list[str] = []
+
+
+class GarantiaIn(BaseModel):
+    descricao: str

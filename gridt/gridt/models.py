@@ -1,0 +1,162 @@
+"""Modelo de dados. Datas em UTC sem fuso (naive); valores em centavos."""
+
+from datetime import date, datetime
+
+from sqlalchemy import JSON, Enum, ForeignKey, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+from .domain.enums import (
+    Categoria,
+    Certificacao,
+    Complexidade,
+    StatusChamado,
+    StatusEscrow,
+    TipoEvidencia,
+    Urgencia,
+)
+
+
+class Cliente(Base):
+    """Estabelecimento contratante (CNPJ). Uma rede pode ter várias filiais."""
+
+    __tablename__ = "clientes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cnpj: Mapped[str] = mapped_column(String(14), unique=True)
+    razao_social: Mapped[str]
+    faturamento_consolidado: Mapped[bool] = mapped_column(default=False)
+
+    solicitantes: Mapped[list["Solicitante"]] = relationship(back_populates="cliente")
+    ativos: Mapped[list["Ativo"]] = relationship(back_populates="cliente")
+
+
+class Solicitante(Base):
+    """Pessoa que abre chamados. Limite None = sem alçada (aprova qualquer valor)."""
+
+    __tablename__ = "solicitantes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"))
+    nome: Mapped[str]
+    limite_centavos: Mapped[int | None]
+
+    cliente: Mapped[Cliente] = relationship(back_populates="solicitantes")
+
+
+class Ativo(Base):
+    """Equipamento adesivado com QR Code: a base do histórico de compliance."""
+
+    __tablename__ = "ativos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"))
+    codigo_qr: Mapped[str] = mapped_column(String(32), unique=True)
+    categoria: Mapped[Categoria] = mapped_column(Enum(Categoria))
+    descricao: Mapped[str]
+    filial: Mapped[str]
+    lat: Mapped[float]
+    lng: Mapped[float]
+
+    cliente: Mapped[Cliente] = relationship(back_populates="ativos")
+    chamados: Mapped[list["Chamado"]] = relationship(back_populates="ativo")
+
+
+class Tecnico(Base):
+    __tablename__ = "tecnicos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cnpj: Mapped[str] = mapped_column(String(14), unique=True)
+    nome: Mapped[str]
+    categorias: Mapped[list[str]] = mapped_column(JSON, default=list)
+    parceiro_ancora: Mapped[bool] = mapped_column(default=False)
+    disponivel: Mapped[bool] = mapped_column(default=False)
+    lat: Mapped[float | None]
+    lng: Mapped[float | None]
+
+    certificacoes: Mapped[list["CertificacaoTecnico"]] = relationship(back_populates="tecnico")
+
+
+class CertificacaoTecnico(Base):
+    __tablename__ = "certificacoes"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tecnico_id: Mapped[int] = mapped_column(ForeignKey("tecnicos.id"))
+    tipo: Mapped[Certificacao] = mapped_column(Enum(Certificacao))
+    numero: Mapped[str]
+    validade: Mapped[date]
+
+    tecnico: Mapped[Tecnico] = relationship(back_populates="certificacoes")
+
+
+class Chamado(Base):
+    """O chamado é também a Ordem de Serviço digital."""
+
+    __tablename__ = "chamados"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ativo_id: Mapped[int] = mapped_column(ForeignKey("ativos.id"))
+    solicitante_id: Mapped[int] = mapped_column(ForeignKey("solicitantes.id"))
+    urgencia: Mapped[Urgencia] = mapped_column(Enum(Urgencia))
+    complexidade: Mapped[Complexidade] = mapped_column(Enum(Complexidade))
+    descricao: Mapped[str]
+    status: Mapped[StatusChamado] = mapped_column(Enum(StatusChamado))
+    nivel_contingencia: Mapped[int] = mapped_column(default=0)
+    suporte_remoto: Mapped[bool] = mapped_column(default=False)
+    preco_centavos: Mapped[int]
+    detalhe_preco: Mapped[dict] = mapped_column(JSON, default=dict)
+    otp: Mapped[str] = mapped_column(String(6))
+    tecnico_id: Mapped[int | None] = mapped_column(ForeignKey("tecnicos.id"))
+    garantia_de_id: Mapped[int | None] = mapped_column(ForeignKey("chamados.id"))
+    pecas: Mapped[list[str]] = mapped_column(JSON, default=list)
+    laudo: Mapped[str | None]
+
+    aberto_em: Mapped[datetime]
+    atribuido_em: Mapped[datetime | None]
+    checkin_em: Mapped[datetime | None]
+    concluido_em: Mapped[datetime | None]
+
+    ativo: Mapped[Ativo] = relationship(back_populates="chamados")
+    solicitante: Mapped[Solicitante] = relationship()
+    tecnico: Mapped[Tecnico | None] = relationship()
+    ofertas: Mapped[list["Oferta"]] = relationship(back_populates="chamado")
+    evidencias: Mapped[list["Evidencia"]] = relationship(back_populates="chamado")
+    pagamento: Mapped["Pagamento | None"] = relationship(back_populates="chamado")
+
+
+class Oferta(Base):
+    """Chamado oferecido a um técnico. Recusa é registrada, mas nunca pontua contra ele."""
+
+    __tablename__ = "ofertas"
+    __table_args__ = (UniqueConstraint("chamado_id", "tecnico_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chamado_id: Mapped[int] = mapped_column(ForeignKey("chamados.id"))
+    tecnico_id: Mapped[int] = mapped_column(ForeignKey("tecnicos.id"))
+    distancia_km: Mapped[float]
+    recusada: Mapped[bool] = mapped_column(default=False)
+
+    chamado: Mapped[Chamado] = relationship(back_populates="ofertas")
+
+
+class Evidencia(Base):
+    __tablename__ = "evidencias"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chamado_id: Mapped[int] = mapped_column(ForeignKey("chamados.id"))
+    tipo: Mapped[TipoEvidencia] = mapped_column(Enum(TipoEvidencia))
+    url: Mapped[str]
+    lat: Mapped[float]
+    lng: Mapped[float]
+    capturada_em: Mapped[datetime]
+
+    chamado: Mapped[Chamado] = relationship(back_populates="evidencias")
+
+
+class Pagamento(Base):
+    __tablename__ = "pagamentos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chamado_id: Mapped[int] = mapped_column(ForeignKey("chamados.id"), unique=True)
+    tecnico_id: Mapped[int] = mapped_column(ForeignKey("tecnicos.id"))
+    valor_cliente: Mapped[int]
+    taxa_plataforma: Mapped[int]
+    seguro_rc: Mapped[int]
+    repasse_tecnico: Mapped[int]
+    repasse_imediato: Mapped[int]
+    retencao_escrow: Mapped[int]
+    status_escrow: Mapped[StatusEscrow] = mapped_column(Enum(StatusEscrow))
+    liberacao_escrow_em: Mapped[datetime]
+
+    chamado: Mapped[Chamado] = relationship(back_populates="pagamento")

@@ -85,8 +85,7 @@ def _publicar_ofertas(session: Session, chamado: m.Chamado, resultado: matching.
     chamado.status = StatusChamado.ABERTO
 
 
-def abrir_chamado(session: Session, dados, agora: datetime) -> m.Chamado:
-    solicitante = obter(session, m.Solicitante, dados.solicitante_id)
+def abrir_chamado(session: Session, dados, solicitante: m.Solicitante, agora: datetime) -> m.Chamado:
     ativo = obter(session, m.Ativo, dados.ativo_id)
     if ativo.cliente_id != solicitante.cliente_id:
         raise RegraNegocio("Ativo não pertence ao cliente do solicitante", 422)
@@ -122,9 +121,8 @@ def abrir_chamado(session: Session, dados, agora: datetime) -> m.Chamado:
     return chamado
 
 
-def aprovar_chamado(session: Session, chamado_id: int, aprovador_id: int, agora: datetime) -> m.Chamado:
+def aprovar_chamado(session: Session, chamado_id: int, aprovador: m.Solicitante, agora: datetime) -> m.Chamado:
     chamado = obter(session, m.Chamado, chamado_id)
-    aprovador = obter(session, m.Solicitante, aprovador_id)
     if chamado.status != StatusChamado.AGUARDANDO_APROVACAO:
         raise RegraNegocio("Chamado não está aguardando aprovação")
     if aprovador.cliente_id != chamado.solicitante.cliente_id:
@@ -220,9 +218,9 @@ def checkin(session: Session, chamado_id: int, tecnico_id: int, lat: float, lng:
     return chamado
 
 
-def registrar_evidencia(session: Session, chamado_id: int, dados, agora: datetime) -> m.Evidencia:
+def registrar_evidencia(session: Session, chamado_id: int, tecnico_id: int, dados, agora: datetime) -> m.Evidencia:
     chamado = obter(session, m.Chamado, chamado_id)
-    _do_tecnico(chamado, dados.tecnico_id, StatusChamado.EM_ATENDIMENTO)
+    _do_tecnico(chamado, tecnico_id, StatusChamado.EM_ATENDIMENTO)
     if dados.origem != "CAMERA":
         raise RegraNegocio("Somente fotos tiradas pela câmera do app (galeria bloqueada)", 422)
     if not (chamado.checkin_em <= dados.capturada_em <= agora) or agora - dados.capturada_em > TOLERANCIA_FOTO:
@@ -237,9 +235,9 @@ def registrar_evidencia(session: Session, chamado_id: int, dados, agora: datetim
     return evidencia
 
 
-def concluir(session: Session, chamado_id: int, dados, agora: datetime) -> m.Chamado:
+def concluir(session: Session, chamado_id: int, tecnico_id: int, dados, agora: datetime) -> m.Chamado:
     chamado = obter(session, m.Chamado, chamado_id)
-    _do_tecnico(chamado, dados.tecnico_id, StatusChamado.EM_ATENDIMENTO)
+    _do_tecnico(chamado, tecnico_id, StatusChamado.EM_ATENDIMENTO)
     tipos = {e.tipo for e in chamado.evidencias}
     if not {TipoEvidencia.ANTES, TipoEvidencia.DEPOIS} <= tipos:
         raise RegraNegocio("OS exige ao menos uma foto de antes e uma de depois", 422)

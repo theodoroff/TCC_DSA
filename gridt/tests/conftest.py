@@ -7,6 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from gridt import db as gdb
+from gridt.auth import criar_usuario
+from gridt.domain.enums import Papel
 from gridt.main import agora, app
 
 PAULISTA = (-23.5614, -46.6559)
@@ -43,6 +45,9 @@ def client(relogio):
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     gdb.Base.metadata.create_all(engine)
     Sessao = sessionmaker(bind=engine, expire_on_commit=False)
+    with Sessao() as s:
+        criar_usuario(s, "admin@gridt.com.br", "admin-senha-123", Papel.ADMIN)
+        s.commit()
 
     def sessao():
         with Sessao() as s:
@@ -53,3 +58,9 @@ def client(relogio):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def admin(client):
+    r = client.post("/auth/login", json={"email": "admin@gridt.com.br", "senha": "admin-senha-123"})
+    return {"Authorization": f"Bearer {r.json()['token']}"}

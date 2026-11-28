@@ -10,6 +10,7 @@ from .domain.enums import (
     Categoria,
     Certificacao,
     Complexidade,
+    Papel,
     StatusChamado,
     StatusEscrow,
     TipoEvidencia,
@@ -160,3 +161,29 @@ class Pagamento(Base):
     liberacao_escrow_em: Mapped[datetime]
 
     chamado: Mapped[Chamado] = relationship(back_populates="pagamento")
+
+
+class Usuario(Base):
+    """Login. Um usuário é admin, ou é um solicitante de cliente, ou é um técnico."""
+
+    __tablename__ = "usuarios"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    senha_hash: Mapped[str]
+    papel: Mapped[Papel] = mapped_column(Enum(Papel))
+    solicitante_id: Mapped[int | None] = mapped_column(ForeignKey("solicitantes.id"))
+    tecnico_id: Mapped[int | None] = mapped_column(ForeignKey("tecnicos.id"))
+
+    solicitante: Mapped[Solicitante | None] = relationship()
+    tecnico: Mapped[Tecnico | None] = relationship()
+
+
+class Token(Base):
+    """Token de sessão. Guardamos só o hash: um vazamento do banco não dá acesso."""
+
+    __tablename__ = "tokens"
+    hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    usuario_id: Mapped[int] = mapped_column(ForeignKey("usuarios.id"))
+    expira_em: Mapped[datetime]
+
+    usuario: Mapped[Usuario] = relationship()

@@ -53,3 +53,9 @@ class StatusEscrow(StrEnum):
     RETIDO = "RETIDO"
     LIBERADO = "LIBERADO"
     USADO_EM_GARANTIA = "USADO_EM_GARANTIA"
+
+
+class Papel(StrEnum):
+    ADMIN = "ADMIN"
+    CLIENTE = "CLIENTE"
+    TECNICO = "TECNICO"

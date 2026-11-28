@@ -30,9 +30,17 @@ class _ComCnpj(BaseModel):
 
 # ---------- Cliente ----------
 
-class ClienteIn(_ComCnpj):
+class Credenciais(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    senha: str
+
+
+class ClienteIn(_ComCnpj, Credenciais):
+    """Cadastro da empresa + seu gestor (primeiro solicitante, sem limite de alçada)."""
+
     razao_social: str
     faturamento_consolidado: bool = False
+    responsavel: str
 
 
 class ClienteOut(Saida):
@@ -42,7 +50,7 @@ class ClienteOut(Saida):
     faturamento_consolidado: bool
 
 
-class SolicitanteIn(BaseModel):
+class SolicitanteIn(Credenciais):
     nome: str
     limite_centavos: int | None = Field(None, ge=0, description="None = sem limite de alçada")
 
@@ -92,7 +100,7 @@ class HistoricoAtivoOut(BaseModel):
 
 # ---------- Técnico ----------
 
-class TecnicoIn(_ComCnpj):
+class TecnicoIn(_ComCnpj, Credenciais):
     nome: str
     categorias: list[Categoria]
     parceiro_ancora: bool = False
@@ -138,7 +146,6 @@ class PresencaIn(BaseModel):
 # ---------- Chamado / OS ----------
 
 class ChamadoIn(BaseModel):
-    solicitante_id: int
     ativo_id: int
     urgencia: Urgencia
     complexidade: Complexidade = Complexidade.MEDIA
@@ -198,20 +205,12 @@ class ChamadoOut(Saida):
     pagamento: PagamentoOut | None
 
 
-class TecnicoRef(BaseModel):
-    tecnico_id: int
-
-
-class AprovacaoIn(BaseModel):
-    aprovador_id: int
-
-
-class CheckinIn(TecnicoRef):
+class CheckinIn(BaseModel):
     lat: float
     lng: float
 
 
-class EvidenciaIn(TecnicoRef):
+class EvidenciaIn(BaseModel):
     tipo: TipoEvidencia
     url: str
     lat: float
@@ -220,7 +219,7 @@ class EvidenciaIn(TecnicoRef):
     origem: Literal["CAMERA", "GALERIA"]
 
 
-class ConclusaoIn(TecnicoRef):
+class ConclusaoIn(BaseModel):
     otp: str
     laudo: str
     pecas: list[str] = []
@@ -228,3 +227,28 @@ class ConclusaoIn(TecnicoRef):
 
 class GarantiaIn(BaseModel):
     descricao: str
+
+
+class LoginIn(BaseModel):
+    email: str
+    senha: str
+
+
+class UsuarioOut(Saida):
+    id: int
+    email: str
+    papel: str
+    solicitante_id: int | None
+    tecnico_id: int | None
+    cliente_id: int | None = None
+    nome: str | None = None
+    limite_centavos: int | None = None
+
+
+class LoginOut(BaseModel):
+    token: str
+    usuario: UsuarioOut
+
+
+class AdminTecnicoIn(BaseModel):
+    parceiro_ancora: bool

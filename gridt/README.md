@@ -4,22 +4,62 @@ Backend da plataforma de manutenção B2B sob demanda descrita no PRD v1.1. Impl
 regras de negócio que sustentam a tese: precificação dinâmica, match com contingência,
 compliance do técnico, OS digital com evidências, split com escrow e faturamento consolidado.
 
-## Rodar
+## Rodar (desenvolvimento)
 
 ```bash
 cd gridt
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 export GRIDT_ADMIN_EMAIL=voce@gridt.com.br GRIDT_ADMIN_SENHA='troque-esta-senha'
 uvicorn gridt.main:app --reload        # portal: http://localhost:8000  ·  API: /docs
 python -m scripts.seed                 # dados de demonstração (outro terminal)
-pytest                                 # testes
+pytest                                 # testes (SQLite em memória)
+GRIDT_TESTE_DATABASE_URL=postgresql://usuario:senha@localhost/gridt_teste pytest   # contra Postgres
 ```
 
-O banco padrão é SQLite (`gridt.db`). Para Postgres: `GRIDT_DATABASE_URL=postgresql+psycopg://...`.
-O admin é criado na primeira subida a partir das duas variáveis acima.
+Em desenvolvimento o banco é SQLite (`gridt.db`) e as tabelas são criadas na hora. Com Postgres,
+o esquema vem das migrações: `alembic upgrade head`. Ao mudar um modelo, gere a migração com
+`alembic revision --autogenerate -m "descrição"` e revise o arquivo antes de versionar.
 
 Logins da demonstração (senha `demo-gridt-2026`): `gestor@cafedemo.com.br` (gestor, sem
 alçada), `gerente@cafedemo.com.br` (alçada de R$ 600), `climatec@demo.com.br` (técnico).
+
+## Colocar no ar
+
+O sistema sobe com `docker compose` em qualquer servidor Linux. Para o piloto, um VPS de 2 vCPU e
+2 GB de RAM **em São Paulo** basta e mantém os dados no Brasil (LGPD).
+
+| Serviço | O que faz |
+| --- | --- |
+| `caddy` | HTTPS automático (Let's Encrypt), cabeçalhos de segurança, redireciona HTTP para HTTPS |
+| `api` | aplica as migrações e sobe a API, o portal (`/portal`) e o app do técnico (`/tecnico`) |
+| `tarefas` | rotina diária às 06:00 (Brasília): libera retenções vencidas e transfere do escrow |
+| `db` | Postgres 16, dados num volume |
+| `backup` | `pg_dump` diário em `./backups`, mantém 14 dias |
+
+Passo a passo:
+1. Contratar o VPS (Ubuntu) e instalar o Docker: `curl -fsSL https://get.docker.com | sh`.
+2. No DNS do domínio, criar um registro `A` (ex.: `app.gridt.com.br`) apontando para o IP do VPS.
+   Liberar as portas 80 e 443 no firewall do provedor.
+3. Copiar a pasta `gridt/` para o servidor (ou `git clone` do repositório).
+4. `cp .env.exemplo .env` e preencher: domínio, senha do Postgres (`openssl rand -base64 32`), e-mail
+   e senha do primeiro admin. Asaas e dados fiscais podem ficar em branco no início.
+5. `docker compose up -d --build`. Em um minuto o portal está em `https://<domínio>/portal/` e o
+   app do técnico em `https://<domínio>/tecnico/`.
+6. Conferir: `docker compose ps` (tudo `Up`, a `api` como `healthy`) e `https://<domínio>/saude`.
+7. No Asaas, cadastrar o webhook `https://<domínio>/webhooks/asaas` (ver a seção Financeiro).
+
+Operação:
+- Atualizar: `git pull && docker compose up -d --build` (as migrações rodam sozinhas na subida).
+- Logs: `docker compose logs -f api` (ou `tarefas`, `caddy`).
+- Rodar a rotina diária na hora: `docker compose exec tarefas python -m gridt.tarefas diaria`.
+- Backups: copie `./backups` para fora do servidor (outro provedor ou armazenamento de objetos).
+  Restaurar: `gunzip -c backups/<arquivo>.sql.gz | docker compose exec -T db psql -U gridt gridt`
+  num banco vazio.
+- As fotos das OS ficam no volume `fotos`; inclua-o na cópia de segurança do servidor.
+
+Testado localmente com a pilha completa: migrações no Postgres, HTTPS e cabeçalhos pelo Caddy,
+redirecionamento de HTTP, login, rotina diária, backup e restauração num banco novo, e
+persistência após reinício.
 
 ## Portal do cliente (`/portal`)
 
@@ -165,3 +205,5 @@ cada módulo de `domain/`: são a "tabela v1" do piloto e devem ser calibrados c
 5. **Conta**: recuperação de senha por e-mail, troca de senha e limite de tentativas de login.
 6. **LGPD**: retenção e anonimização de evidências, mascaramento de rostos (PRD seção 11).
 7. Distância por rota (Google Maps/Mapbox) no lugar da linha reta.
+8. **Monitoramento**: alerta se `/saude` falhar e se o backup do dia não for gerado; e-mail
+   transacional (recuperação de senha, aviso de cobrança).

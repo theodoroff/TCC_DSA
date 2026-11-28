@@ -1,0 +1,85 @@
+# Produção num servidor com Docker: docker compose up -d
+# Antes: copie .env.exemplo para .env e preencha. O domínio precisa apontar (DNS) para o servidor.
+name: gridt
+
+x-app: &app
+  build: .
+  image: gridt:latest
+  restart: unless-stopped
+  env_file: ${GRIDT_ENV_FILE:-.env}
+  environment:
+    GRIDT_DATABASE_URL: postgresql://gridt:${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}@db:5432/gridt
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gridt
+      POSTGRES_DB: gridt
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - banco:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gridt -d gridt"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *app
+    command: ["api"]
+    volumes:
+      - fotos:/dados/uploads
+
+  tarefas:
+    <<: *app
+    command: ["tarefas"]
+    healthcheck:
+      disable: true
+
+  backup:
+    # pg_dump diário; mantém os 14 mais recentes. Copie ./backups para fora do servidor.
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          arquivo=/backups/gridt-$$(date -u +%Y%m%d-%H%M).sql.gz
+          pg_dump -h db -U gridt gridt | gzip > "$$arquivo" && echo "backup: $$arquivo"
+          find /backups -name 'gridt-*.sql.gz' -mtime +14 -delete
+          sleep 86400
+        done
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      GRIDT_DOMINIO: ${GRIDT_DOMINIO:?defina GRIDT_DOMINIO no .env}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_dados:/data
+      - caddy_config:/config
+    depends_on:
+      - api
+
+volumes:
+  banco:
+  fotos:
+  caddy_dados:
+  caddy_config:

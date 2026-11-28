@@ -100,3 +100,14 @@ def test_split_e_escrow():
     assert s.receita_liquida_plataforma == 9_000 - payments.SEGURO_RC_POR_OS
     assert (s.liberacao_escrow_em - COMERCIAL).days == 90
     assert s.taxa_plataforma + s.repasse_tecnico == s.valor_cliente
+
+
+def test_proxima_execucao_da_rotina_diaria():
+    from datetime import UTC
+
+    from gridt.tarefas import proxima_execucao
+
+    # 08:00 UTC = 05:00 em Brasília: roda hoje às 06:00.
+    assert proxima_execucao(datetime(2026, 12, 1, 8, 0, tzinfo=UTC)).isoformat() == "2026-12-01T06:00:00-03:00"
+    # 09:30 UTC = 06:30 em Brasília: já passou, fica para amanhã.
+    assert proxima_execucao(datetime(2026, 12, 1, 9, 30, tzinfo=UTC)).isoformat() == "2026-12-02T06:00:00-03:00"

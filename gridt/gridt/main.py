@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +18,7 @@ from . import auth, financeiro, gateway
 from . import models as m
 from . import schemas as s
 from . import services as sv
-from .db import Base, SessionLocal, engine, get_session
+from .db import Base, SessionLocal, engine, eh_sqlite, get_session
 from .domain.compliance import cnpj_valido
 from .domain import payments
 from .domain.enums import Categoria, Papel, StatusChamado, StatusCobranca, TipoEvidencia
@@ -44,7 +45,10 @@ def criar_admin_inicial(session: Session) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    Base.metadata.create_all(engine)
+    # Desenvolvimento (SQLite): cria as tabelas na hora. Produção: o esquema vem das migrações
+    # (alembic upgrade head), rodadas pelo container antes de subir a API.
+    if eh_sqlite():
+        Base.metadata.create_all(engine)
     with SessionLocal() as session:
         criar_admin_inicial(session)
     yield
@@ -53,8 +57,10 @@ async def lifespan(_: FastAPI):
 app = FastAPI(
     title="gridT",
     description="Rede técnica homologada: manutenção B2B sob demanda.",
-    version="0.2.0",
+    version="0.5.0",
     lifespan=lifespan,
+    docs_url="/docs" if os.environ.get("GRIDT_DOCS", "1") == "1" else None,
+    redoc_url=None,
 )
 app.mount("/portal", StaticFiles(directory=PORTAL, html=True), name="portal")
 app.mount("/tecnico", StaticFiles(directory=APP_TECNICO, html=True), name="tecnico")
@@ -95,6 +101,16 @@ async def _regra(_: Request, exc: sv.RegraNegocio):
 @app.exception_handler(IntegrityError)
 async def _duplicado(_: Request, exc: IntegrityError):
     return JSONResponse(status_code=409, content={"detail": "Registro duplicado (CNPJ ou código já cadastrado)"})
+
+
+@app.get("/saude", include_in_schema=False)
+def saude(db: DB):
+    """Verificação de saúde para o orquestrador e o monitoramento."""
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:  # noqa: BLE001
+        return JSONResponse(status_code=503, content={"status": "banco indisponível"})
+    return {"status": "ok"}
 
 
 @app.get("/", include_in_schema=False)

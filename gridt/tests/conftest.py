@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 
 import pytest
@@ -42,7 +43,12 @@ def relogio():
 
 @pytest.fixture
 def client(relogio):
-    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    url = os.environ.get("GRIDT_TESTE_DATABASE_URL")  # ex.: rodar a suíte contra um Postgres real
+    if url:
+        engine = gdb.criar_engine(gdb.normalizar_url(url))
+        gdb.Base.metadata.drop_all(engine)
+    else:
+        engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     gdb.Base.metadata.create_all(engine)
     Sessao = sessionmaker(bind=engine, expire_on_commit=False)
     with Sessao() as s:
@@ -59,6 +65,7 @@ def client(relogio):
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()
+    engine.dispose()
 
 
 @pytest.fixture

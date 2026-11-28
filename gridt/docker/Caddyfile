@@ -1,0 +1,16 @@
+# HTTPS automático (Let's Encrypt) para o domínio em GRIDT_DOMINIO.
+{$GRIDT_DOMINIO} {
+	encode gzip
+	request_body {
+		max_size 8MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(self), geolocation=(self), microphone=()"
+		-Server
+	}
+	reverse_proxy api:8000
+}

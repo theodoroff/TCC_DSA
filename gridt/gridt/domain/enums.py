@@ -59,3 +59,14 @@ class Papel(StrEnum):
     ADMIN = "ADMIN"
     CLIENTE = "CLIENTE"
     TECNICO = "TECNICO"
+
+
+class StatusCobranca(StrEnum):
+    AGUARDANDO_ENVIO = "AGUARDANDO_ENVIO"
+    ERRO_ENVIO = "ERRO_ENVIO"
+    PENDENTE = "PENDENTE"
+    CONFIRMADA = "CONFIRMADA"  # cartão aprovado, ainda não liquidado
+    PAGA = "PAGA"
+    VENCIDA = "VENCIDA"
+    ESTORNADA = "ESTORNADA"
+    CANCELADA = "CANCELADA"

@@ -66,6 +66,11 @@ def main():
             for tipo in ("CFT", "NR10", "NR35"):
                 c.post(f"/tecnicos/{t['id']}/certificacoes", headers=h,
                        json={"tipo": tipo, "numero": "DEMO", "validade": "2028-12-31"}).raise_for_status()
+            conta = c.post(f"/tecnicos/{t['id']}/conta-recebimento", headers=h, json={
+                "celular": "11999990000", "faturamento_mensal_centavos": 800_000, "endereco": "Av. Paulista",
+                "numero": "1000", "bairro": "Bela Vista", "cep": "01310-100"})
+            if conta.status_code not in (200, 503):  # 503 = gateway desligado: financeiro manual
+                conta.raise_for_status()
             c.put(f"/tecnicos/{t['id']}/presenca", headers=h,
                   json={"disponivel": True, "lat": lat, "lng": lng}).raise_for_status()
             print(f"Técnico {t['id']} {nome} <{email}>")

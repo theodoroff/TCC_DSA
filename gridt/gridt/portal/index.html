@@ -115,6 +115,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
 .fotos { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
 .fotos figure { margin: 0; }
 .fotos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); cursor: zoom-in; }
+a.btn { text-decoration: none; display: inline-block; }
 .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 
 /* Login */
@@ -235,6 +236,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 1
         <input type="month" id="f-mes" style="width:auto" aria-label="Mês de referência">
         <button class="btn no-print" onclick="window.print()">Imprimir</button>
       </div>
+      <div id="cobrancas"></div>
       <div id="fatura"></div>
     </section>
 
@@ -639,7 +641,38 @@ const hojeSP = () => new Date().toLocaleDateString("sv-SE", { timeZone: "America
 $("#f-mes").value = hojeSP().slice(0, 7);
 $("#f-mes").addEventListener("change", carregarFatura);
 
+const COBRANCA = {
+  AGUARDANDO_ENVIO: ["Em preparação", ""], ERRO_ENVIO: ["Em preparação", ""],
+  PENDENTE: ["Aguardando pagamento", "b-warn"], CONFIRMADA: ["Pagamento confirmado", "b-info"],
+  PAGA: ["Paga", "b-good"], VENCIDA: ["Vencida", "b-bad"], ESTORNADA: ["Estornada", ""], CANCELADA: ["Cancelada", ""],
+};
+
+async function carregarCobrancas() {
+  const el = $("#cobrancas");
+  try {
+    const lista = await api(`/clientes/${S.eu.cliente_id}/cobrancas`);
+    if (!lista.length) { el.innerHTML = ""; return; }
+    const abertas = lista.filter((c) => ["PENDENTE", "VENCIDA"].includes(c.status));
+    el.innerHTML = `
+      <div class="card scroll no-print" style="margin-bottom:16px">
+        <table class="tbl">
+          <thead><tr><th colspan="4">Cobranças${abertas.length ? ` · ${abertas.length} em aberto` : ""}</th><th class="num"></th></tr>
+            <tr><th>Referência</th><th>Vencimento</th><th>Situação</th><th class="num">Valor</th><th></th></tr></thead>
+          <tbody>${lista.map((c) => `<tr>
+            <td>${esc(c.descricao.replace(/^gridT · /, ""))}</td>
+            <td>${new Date(c.vencimento + "T12:00:00Z").toLocaleDateString("pt-BR")}</td>
+            <td><span class="badge ${COBRANCA[c.status][1]}">${COBRANCA[c.status][0]}</span></td>
+            <td class="num">${brl(c.valor_centavos)}</td>
+            <td class="num">${c.link_pagamento && ["PENDENTE", "VENCIDA"].includes(c.status)
+              ? `<a class="btn primary" href="${esc(c.link_pagamento)}" target="_blank" rel="noopener">Pagar</a>` : ""}</td></tr>`).join("")}</tbody>
+        </table>
+        <p class="small muted" style="padding:0 12px">Pix, boleto ou cartão na página de pagamento. O valor de cada técnico é repassado automaticamente.</p>
+      </div>`;
+  } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }
+}
+
 async function carregarFatura() {
+  carregarCobrancas();
   const [a, m] = $("#f-mes").value.split("-").map(Number);
   const fim = new Date(Date.UTC(a, m, 0)).toISOString().slice(0, 10);
   const el = $("#fatura");
@@ -649,7 +682,7 @@ async function carregarFatura() {
     el.innerHTML = `
       <div class="card pad" style="margin-bottom:16px;display:flex;flex-wrap:wrap;gap:24px;align-items:end">
         <div><div class="small muted">Total de ${mes}</div><div class="price">${brl(f.total_centavos)}</div></div>
-        <div class="small muted">${f.filiais.reduce((n, x) => n + x.ordens.length, 0)} ordens de serviço · ${f.filiais.length} filia${f.filiais.length === 1 ? "l" : "is"}
+        <div class="small muted">${((n) => `${n} ${n === 1 ? "ordem" : "ordens"} de serviço`)(f.filiais.reduce((n, x) => n + x.ordens.length, 0))} · ${f.filiais.length} filia${f.filiais.length === 1 ? "l" : "is"}
           <br>${esc(S.cliente.razao_social)} · CNPJ ${esc(S.cliente.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"))}</div>
       </div>
       ${f.filiais.length ? f.filiais.map((fi) => `

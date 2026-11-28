@@ -11,10 +11,10 @@ def entrar(client, email, senha=SENHA):
     return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
-def _cenario(client, limite=None, base="112223330001", email="gestor@cafe.com"):
+def _cenario(client, limite=None, base="112223330001", email="gestor@cafe.com", consolidado=True):
     """Cliente + gestor (sem limite). Se `limite`, cria também um gerente com alçada."""
     cliente = client.post("/clientes", json={
-        "cnpj": gerar_cnpj(base), "razao_social": "Rede Café SP", "faturamento_consolidado": True,
+        "cnpj": gerar_cnpj(base), "razao_social": "Rede Café SP", "faturamento_consolidado": consolidado,
         "responsavel": "Gestora Facilities", "email": email, "senha": SENHA,
     }).json()
     gestor = entrar(client, email)
@@ -184,9 +184,9 @@ def test_escrow_liberado_apos_prazo_so_pelo_admin(client, relogio, admin):
     assert client.post("/escrow/liberar", headers=gestor).status_code == 403
     relogio.t += timedelta(days=89)
     admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
-    assert client.post("/escrow/liberar", headers=admin).json() == []
+    assert client.post("/escrow/liberar", headers=admin).json()["liberados"] == []
     relogio.t += timedelta(days=2)
-    liberados = client.post("/escrow/liberar", headers=admin).json()
+    liberados = client.post("/escrow/liberar", headers=admin).json()["liberados"]
     assert len(liberados) == 1 and liberados[0]["status_escrow"] == "LIBERADO"
 
 

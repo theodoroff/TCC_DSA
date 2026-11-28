@@ -12,6 +12,7 @@ from .domain.enums import (
     Complexidade,
     Papel,
     StatusChamado,
+    StatusCobranca,
     StatusEscrow,
     TipoEvidencia,
     Urgencia,
@@ -26,6 +27,7 @@ class Cliente(Base):
     cnpj: Mapped[str] = mapped_column(String(14), unique=True)
     razao_social: Mapped[str]
     faturamento_consolidado: Mapped[bool] = mapped_column(default=False)
+    gateway_cliente_id: Mapped[str | None] = mapped_column(String(64))
 
     solicitantes: Mapped[list["Solicitante"]] = relationship(back_populates="cliente")
     ativos: Mapped[list["Ativo"]] = relationship(back_populates="cliente")
@@ -68,6 +70,7 @@ class Tecnico(Base):
     categorias: Mapped[list[str]] = mapped_column(JSON, default=list)
     parceiro_ancora: Mapped[bool] = mapped_column(default=False)
     disponivel: Mapped[bool] = mapped_column(default=False)
+    carteira_id: Mapped[str | None] = mapped_column(String(64))  # walletId no gateway
     lat: Mapped[float | None]
     lng: Mapped[float | None]
 
@@ -159,8 +162,14 @@ class Pagamento(Base):
     retencao_escrow: Mapped[int]
     status_escrow: Mapped[StatusEscrow] = mapped_column(Enum(StatusEscrow))
     liberacao_escrow_em: Mapped[datetime]
+    cobranca_id: Mapped[int | None] = mapped_column(ForeignKey("cobrancas.id"))
+    # Transferência a partir da subconta de escrow: liberação da retenção, ou pagamento
+    # do técnico substituto num reatendimento de garantia.
+    transferencia_id: Mapped[str | None] = mapped_column(String(64))
+    transferencia_erro: Mapped[str | None]
 
     chamado: Mapped[Chamado] = relationship(back_populates="pagamento")
+    cobranca: Mapped["Cobranca | None"] = relationship(back_populates="pagamentos")
 
 
 class Usuario(Base):
@@ -187,3 +196,24 @@ class Token(Base):
     expira_em: Mapped[datetime]
 
     usuario: Mapped[Usuario] = relationship()
+
+
+class Cobranca(Base):
+    """Cobrança enviada ao gateway. Cobre uma OS ou a fatura mensal de um cliente."""
+
+    __tablename__ = "cobrancas"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cliente_id: Mapped[int] = mapped_column(ForeignKey("clientes.id"))
+    referencia: Mapped[str] = mapped_column(String(64), unique=True)
+    descricao: Mapped[str]
+    valor_centavos: Mapped[int]
+    vencimento: Mapped[date]
+    status: Mapped[StatusCobranca] = mapped_column(Enum(StatusCobranca))
+    gateway_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    link_pagamento: Mapped[str | None]
+    erro: Mapped[str | None]
+    criada_em: Mapped[datetime]
+    paga_em: Mapped[datetime | None]
+
+    cliente: Mapped[Cliente] = relationship()
+    pagamentos: Mapped[list[Pagamento]] = relationship(back_populates="cobranca")

@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 from gridt import db as gdb
 from gridt.auth import criar_usuario
 from gridt.domain.enums import Papel
-from gridt.main import agora, app
+from gridt.main import agora, app, obter_gateway
 
 PAULISTA = (-23.5614, -46.6559)
 FARIA_LIMA = (-23.5868, -46.6823)
@@ -55,6 +55,7 @@ def client(relogio):
 
     app.dependency_overrides[gdb.get_session] = sessao
     app.dependency_overrides[agora] = relogio
+    app.dependency_overrides[obter_gateway] = lambda: None  # financeiro manual, salvo nos testes do gateway
     with TestClient(app) as c:
         yield c
     app.dependency_overrides.clear()

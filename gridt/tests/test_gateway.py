@@ -1,0 +1,222 @@
+"""Integração com o gateway, usando um Asaas falso que recebe as requisições reais do cliente HTTP."""
+
+import json
+from datetime import timedelta
+
+import httpx
+import pytest
+
+from gridt.domain import cobranca as plano
+from gridt.gateway import Asaas, Config
+from gridt.main import app, obter_gateway
+
+from .conftest import FARIA_LIMA, PAULISTA, gerar_cnpj
+from .test_api import SENHA, _abrir, _cenario, _executar, entrar
+
+TOKEN_WEBHOOK = "segredo-do-webhook"
+
+
+class AsaasFalso:
+    def __init__(self):
+        self.requisicoes: list[tuple[str, str, dict]] = []  # (chave, rota, corpo)
+        self.fora_do_ar = False
+        self._n = 0
+
+    def _id(self, prefixo):
+        self._n += 1
+        return f"{prefixo}_{self._n:04d}"
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        if self.fora_do_ar:
+            raise httpx.ConnectError("fora do ar")
+        corpo = json.loads(req.content or b"{}")
+        rota = req.url.path.removeprefix("/v3")
+        self.requisicoes.append((req.headers["access_token"], rota, corpo))
+        if rota == "/customers":
+            return httpx.Response(200, json={"id": self._id("cus")})
+        if rota == "/payments":
+            if sum(s["fixedValue"] for s in corpo["split"]) > corpo["value"]:
+                return httpx.Response(400, json={"errors": [{"description": "split maior que o valor"}]})
+            pid = self._id("pay")
+            return httpx.Response(200, json={"id": pid, "status": "PENDING", "invoiceUrl": f"https://pague.exemplo/{pid}"})
+        if rota == "/transfers":
+            return httpx.Response(200, json={"id": self._id("tra"), "status": "DONE"})
+        if rota == "/accounts":
+            return httpx.Response(200, json={"walletId": self._id("wal"), "apiKey": "nao-guardar"})
+        return httpx.Response(404, json={"errors": [{"description": "rota desconhecida"}]})
+
+    def de(self, rota):
+        return [(k, c) for k, r, c in self.requisicoes if r == rota]
+
+
+@pytest.fixture
+def asaas(client, monkeypatch):
+    falso = AsaasFalso()
+    config = Config(api_key="chave-principal", url="https://asaas.teste/v3", carteira_escrow="wal_escrow",
+                    chave_escrow="chave-escrow", token_webhook=TOKEN_WEBHOOK)
+    gw = Asaas(config, transporte=httpx.MockTransport(falso))
+    app.dependency_overrides[obter_gateway] = lambda: gw
+    monkeypatch.setattr("gridt.gateway.configurado", lambda: True)
+    return falso
+
+
+def _tecnico_com_conta(client, base, lat, lng):
+    email = f"tec{base}@x.com"
+    t = client.post("/tecnicos", json={"cnpj": gerar_cnpj(base), "nome": f"Téc {base}",
+                                       "categorias": ["HVAC"], "email": email, "senha": SENHA}).json()
+    h = entrar(client, email)
+    for c in ("CFT", "NR10", "NR35"):
+        client.post(f"/tecnicos/{t['id']}/certificacoes", headers=h, json={"tipo": c, "numero": "1", "validade": "2028-01-01"})
+    comp = client.get(f"/tecnicos/{t['id']}/compliance", headers=h).json()
+    assert comp[0]["pendencias"] == ["Conta de recebimento não cadastrada"]
+    r = client.post(f"/tecnicos/{t['id']}/conta-recebimento", headers=h, json={
+        "celular": "11999990000", "faturamento_mensal_centavos": 800_000, "endereco": "Rua A",
+        "numero": "10", "bairro": "Bela Vista", "cep": "01310-100"})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/tecnicos/{t['id']}/compliance", headers=h).json()[0]["homologado"] is True
+    client.put(f"/tecnicos/{t['id']}/presenca", headers=h, json={"disponivel": True, "lat": lat, "lng": lng})
+    return t | {"h": h, "carteira": r.json()["carteira_id"]}
+
+
+def _webhook(client, evento, pagamento_id, token=TOKEN_WEBHOOK):
+    return client.post("/webhooks/asaas", headers={"asaas-access-token": token},
+                       json={"event": evento, "payment": {"id": pagamento_id}})
+
+
+# ---------- Plano de split (puro) ----------
+
+def test_split_soma_por_carteira_e_separa_escrow():
+    itens = [plano.ItemCobranca("wal_a", 50_000, 37_720, 3_280),
+             plano.ItemCobranca("wal_b", 30_000, 22_632, 1_968),
+             plano.ItemCobranca("wal_a", 10_000, 7_544, 656)]
+    p = plano.montar(itens, "wal_escrow")
+    assert p.valor_total == 90_000
+    assert {d.carteira: d.centavos for d in p.destinos} == {"wal_a": 45_264, "wal_b": 22_632, "wal_escrow": 5_904}
+    assert p.fica_com_plataforma == 90_000 - 45_264 - 22_632 - 5_904
+    assert str(plano.reais(45_264)) == "452.64"
+
+
+# ---------- Fluxo com o gateway ----------
+
+def test_os_avulsa_gera_cobranca_com_split_e_webhook_concilia(client, relogio, admin, asaas):
+    _, gestor, _, ativo = _cenario(client, consolidado=False)
+    tec = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    assert asaas.de("/accounts")[0][1]["cpfCnpj"] == tec["cnpj"]
+
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    os_ = _executar(client, relogio, c["id"], tec, gestor)
+    pg = os_["pagamento"]
+
+    chave, cobranca = asaas.de("/payments")[0]
+    assert chave == "chave-principal" and cobranca["billingType"] == "UNDEFINED"
+    assert cobranca["value"] == c["preco_centavos"] / 100
+    assert cobranca["externalReference"] == f"OS-{c['id']}"
+    assert {s["walletId"]: s["fixedValue"] for s in cobranca["split"]} == {
+        tec["carteira"]: pg["repasse_imediato"] / 100, "wal_escrow": pg["retencao_escrow"] / 100}
+
+    cob = client.get("/clientes/1/cobrancas", headers=gestor).json()[0]
+    assert cob["status"] == "PENDENTE" and cob["link_pagamento"].startswith("https://pague.exemplo/")
+    assert cob["chamados"] == [c["id"]]
+
+    assert _webhook(client, "PAYMENT_RECEIVED", "pay_x", token="errado").status_code == 401
+    gateway_id = cob["link_pagamento"].rsplit("/", 1)[1]
+    assert _webhook(client, "PAYMENT_CREATED", gateway_id).json()["ignorado"] is True
+    assert _webhook(client, "PAYMENT_RECEIVED", gateway_id).status_code == 200
+    _webhook(client, "PAYMENT_OVERDUE", gateway_id)  # atrasado: não pode desfazer o pagamento
+    assert client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["status"] == "PAGA"
+
+    # 90 dias depois, a retenção sai do escrow (com a chave da subconta de escrow) para o técnico.
+    relogio.t += timedelta(days=91)
+    admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    r = client.post("/escrow/liberar", headers=admin).json()
+    assert r["transferencias_feitas"] == 1 and len(r["liberados"]) == 1
+    chave, transf = asaas.de("/transfers")[0]
+    assert chave == "chave-escrow"
+    assert transf == {"value": pg["retencao_escrow"] / 100, "walletId": tec["carteira"],
+                      "description": f"gridT · liberação da garantia da OS #{c['id']}"}
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 0  # não repete
+
+
+def test_retencao_nao_sai_do_escrow_se_cliente_nao_pagou(client, relogio, admin, asaas):
+    _, gestor, _, ativo = _cenario(client, consolidado=False)
+    tec = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    _executar(client, relogio, c["id"], tec, gestor)
+    relogio.t += timedelta(days=91)
+    admin = entrar(client, "admin@gridt.com.br", "admin-senha-123")
+    r = client.post("/escrow/liberar", headers=admin).json()
+    assert len(r["liberados"]) == 1 and r["transferencias_feitas"] == 0 and asaas.de("/transfers") == []
+
+
+def test_gateway_fora_do_ar_nao_impede_a_os_e_permite_reenvio(client, relogio, admin, asaas):
+    _, gestor, _, ativo = _cenario(client, consolidado=False)
+    tec = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    asaas.fora_do_ar = True
+    assert _executar(client, relogio, c["id"], tec, gestor)["status"] == "CONCLUIDO"
+
+    cob = client.get("/admin/cobrancas", headers=admin, params={"status": "ERRO_ENVIO"}).json()
+    assert len(cob) == 1 and "indisponível" in cob[0]["erro"]
+
+    asaas.fora_do_ar = False
+    r = client.post(f"/admin/cobrancas/{cob[0]['id']}/reenviar", headers=admin).json()
+    assert r["status"] == "PENDENTE" and r["erro"] is None
+    assert client.post(f"/admin/cobrancas/{cob[0]['id']}/reenviar", headers=admin).status_code == 409
+
+
+def test_fatura_consolidada_uma_cobranca_com_split_de_varios_tecnicos(client, relogio, admin, asaas):
+    cliente = client.post("/clientes", json={
+        "cnpj": gerar_cnpj("778889990001"), "razao_social": "Rede Grande", "faturamento_consolidado": True,
+        "responsavel": "Gestor", "email": "gestor@rede.com", "senha": SENHA}).json()
+    gestor = entrar(client, "gestor@rede.com")
+    ativo = client.post(f"/clientes/{cliente['id']}/ativos", headers=gestor, json={
+        "categoria": "HVAC", "descricao": "Split", "filial": "Paulista", "lat": PAULISTA[0], "lng": PAULISTA[1]}).json()
+    a = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    b = _tecnico_com_conta(client, "444555660001", *FARIA_LIMA)
+
+    c1 = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    os1 = _executar(client, relogio, c1["id"], a, gestor)
+    client.put(f"/tecnicos/{a['id']}/presenca", headers=a["h"], json={"disponivel": False, "lat": 0, "lng": 0})
+    c2 = _abrir(client, gestor, ativo, urgencia="MESMO_DIA")
+    os2 = _executar(client, relogio, c2["id"], b, gestor)
+    assert asaas.de("/payments") == []  # consolidado: nada é cobrado na conclusão
+
+    r = client.post("/admin/cobrancas/fechar-mes", headers=admin, json={"cliente_id": cliente["id"], "mes": "2026-12"})
+    assert r.status_code == 201, r.text
+    assert sorted(r.json()["chamados"]) == [c1["id"], c2["id"]]
+    _, cob = asaas.de("/payments")[0]
+    assert cob["value"] == (c1["preco_centavos"] + c2["preco_centavos"]) / 100
+    p1, p2 = os1["pagamento"], os2["pagamento"]
+    assert {s["walletId"]: s["fixedValue"] for s in cob["split"]} == {
+        a["carteira"]: p1["repasse_imediato"] / 100, b["carteira"]: p2["repasse_imediato"] / 100,
+        "wal_escrow": (p1["retencao_escrow"] + p2["retencao_escrow"]) / 100}
+
+    again = client.post("/admin/cobrancas/fechar-mes", headers=admin, json={"cliente_id": cliente["id"], "mes": "2026-12"})
+    assert again.status_code == 409  # as OS já estão faturadas
+
+
+def test_garantia_por_outro_tecnico_e_paga_pelo_escrow_depois_que_o_cliente_paga(client, relogio, admin, asaas):
+    _, gestor, _, ativo = _cenario(client, consolidado=False)
+    a = _tecnico_com_conta(client, "333444550001", *PAULISTA)
+    c = _abrir(client, gestor, ativo, urgencia="AGENDADO")
+    retencao = _executar(client, relogio, c["id"], a, gestor)["pagamento"]["retencao_escrow"]
+
+    client.put(f"/tecnicos/{a['id']}/presenca", headers=a["h"], json={"disponivel": False, "lat": 0, "lng": 0})
+    b = _tecnico_com_conta(client, "444555660001", -23.5620, -46.6560)
+    ret = client.post(f"/chamados/{c['id']}/garantia", headers=gestor, json={"descricao": "Voltou"}).json()
+    _executar(client, relogio, ret["id"], b, gestor)
+    assert len(asaas.de("/payments")) == 1  # reatendimento não gera cobrança
+
+    r = client.post("/escrow/liberar", headers=admin).json()
+    assert r["transferencias_feitas"] == 0  # cliente ainda não pagou a OS original
+
+    gateway_id = client.get("/clientes/1/cobrancas", headers=gestor).json()[0]["link_pagamento"].rsplit("/", 1)[1]
+    _webhook(client, "PAYMENT_RECEIVED", gateway_id)
+    assert client.post("/escrow/liberar", headers=admin).json()["transferencias_feitas"] == 1
+    _, transf = asaas.de("/transfers")[0]
+    assert transf["walletId"] == b["carteira"] and transf["value"] == retencao / 100
+
+
+def test_rotas_do_gateway_sem_configuracao(client, admin):
+    assert client.post("/webhooks/asaas", json={}).status_code == 503
+    assert client.post("/admin/cobrancas/fechar-mes", headers=admin, json={"cliente_id": 1, "mes": "2026-12"}).status_code == 503

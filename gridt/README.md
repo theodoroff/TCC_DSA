@@ -42,6 +42,40 @@ Limitação conhecida: no navegador não dá para garantir que a foto veio da c�
 arquivos com mais de 5 minutos e o servidor valida horário e local. A garantia forte vem com o
 app nativo.
 
+## Financeiro (Asaas)
+
+Sem as variáveis abaixo o gateway fica desligado e o sistema funciona com financeiro manual.
+
+```bash
+export GRIDT_ASAAS_API_KEY=...            # conta principal da gridT
+export GRIDT_ASAAS_URL=https://api-sandbox.asaas.com/v3   # padrão; em produção, api.asaas.com
+export GRIDT_ASAAS_ESCROW_WALLET=...      # walletId da subconta de escrow
+export GRIDT_ASAAS_ESCROW_API_KEY=...     # chave da subconta de escrow
+export GRIDT_ASAAS_WEBHOOK_TOKEN=...      # o mesmo token cadastrado no webhook do Asaas
+```
+
+Como o dinheiro anda:
+
+| Momento | O que acontece |
+| --- | --- |
+| Técnico se cadastra | abre a subconta dele pelo app (ou o admin informa um walletId existente); sem conta, não é homologado |
+| OS concluída (cliente avulso) | cobrança da OS, vencimento em 3 dias, cliente escolhe Pix, boleto ou cartão |
+| Fim do mês (cliente consolidado) | `POST /admin/cobrancas/fechar-mes`: uma cobrança com todas as OS |
+| Cliente paga | o split do Asaas manda o repasse a cada técnico e a retenção à subconta de escrow; a gridT fica com a taxa |
+| Webhook `/webhooks/asaas` | marca a cobrança como paga, vencida, estornada ou cancelada |
+| Job diário `POST /escrow/liberar` | após 90 dias, transfere a retenção do escrow ao técnico; em garantia feita por outro, paga o substituto. Só move dinheiro de cobrança paga |
+| Asaas fora do ar | a OS conclui normalmente; a cobrança fica em `ERRO_ENVIO` e sai com `POST /admin/cobrancas/{id}/reenviar` |
+
+**Antes de cobrar clientes reais**, validar no sandbox os pontos marcados `VALIDAR` em
+`gridt/gateway.py`. O código foi escrito sem acesso à documentação oficial, que estava bloqueada
+na rede de desenvolvimento:
+- [ ] URL do sandbox e cabeçalhos (`access_token`, `User-Agent`)
+- [ ] criação de cliente, cobrança com `split` (`walletId` + `fixedValue`) e o campo `invoiceUrl`
+- [ ] criação de subconta (`/accounts`, campos obrigatórios e `walletId` na resposta)
+- [ ] transferência entre contas Asaas por `walletId` usando a chave da subconta de escrow
+- [ ] nomes dos eventos de webhook, cabeçalho `asaas-access-token` e status `CONFIRMED`/`RECEIVED`
+- [ ] tarifas do Asaas cabem na taxa da gridT em Pix, boleto e cartão
+
 ## Perfis e acesso
 
 | Perfil | Como nasce | Pode |
@@ -85,7 +119,7 @@ cada módulo de `domain/`: são a "tabela v1" do piloto e devem ser calibrados c
 ## Ainda não feito (próximos passos)
 
 1. **App nativo** (React Native) para o técnico: câmera garantida, push e GPS em segundo plano.
-2. **Integração de pagamento** (Asaas: subcontas e split) e **NFS-e** (técnico e plataforma).
+2. **NFS-e**: nota do serviço emitida em nome do técnico e nota da taxa pela gridT.
 3. **Armazenamento das fotos em nuvem** (S3) no lugar do disco local; upload de documentos das certificações.
 4. **Notificações** de oferta ao técnico (push/WhatsApp) e expiração de ofertas.
 5. **Conta**: recuperação de senha por e-mail, troca de senha e limite de tentativas de login.

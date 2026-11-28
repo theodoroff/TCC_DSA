@@ -1,5 +1,6 @@
 import os
 import secrets
+from functools import lru_cache
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -12,14 +13,14 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import auth
+from . import auth, financeiro, gateway
 from . import models as m
 from . import schemas as s
 from . import services as sv
 from .db import Base, SessionLocal, engine, get_session
 from .domain.compliance import cnpj_valido
 from .domain import payments
-from .domain.enums import Categoria, Papel, StatusChamado, TipoEvidencia
+from .domain.enums import Categoria, Papel, StatusChamado, StatusCobranca, TipoEvidencia
 
 PORTAL = Path(__file__).parent / "portal"
 APP_TECNICO = Path(__file__).parent / "tecnico"
@@ -59,6 +60,15 @@ app.mount("/portal", StaticFiles(directory=PORTAL, html=True), name="portal")
 app.mount("/tecnico", StaticFiles(directory=APP_TECNICO, html=True), name="tecnico")
 
 DB = Annotated[Session, Depends(get_session)]
+
+
+@lru_cache
+def obter_gateway() -> gateway.Gateway | None:
+    """Gateway de pagamento configurado por ambiente; None = financeiro manual."""
+    return gateway.do_ambiente()
+
+
+GW = Annotated[gateway.Gateway | None, Depends(obter_gateway)]
 Agora = Annotated[datetime, Depends(agora)]
 _bearer = HTTPBearer(auto_error=False)
 
@@ -421,8 +431,11 @@ def ver_foto(evidencia_id: int, db: DB, u: Usuario):
 
 
 @app.post("/chamados/{chamado_id}/concluir", response_model=s.ChamadoOut, tags=["tecnico"])
-def concluir(chamado_id: int, dados: s.ConclusaoIn, db: DB, t: Agora, u: Usuario):
-    return sv.concluir(db, chamado_id, auth.tecnico_id(u), dados, t)
+def concluir(chamado_id: int, dados: s.ConclusaoIn, db: DB, t: Agora, u: Usuario, gw: GW):
+    chamado = sv.concluir(db, chamado_id, auth.tecnico_id(u), dados, t)
+    if gw is not None:
+        financeiro.cobrar_os(db, gw, chamado, t)  # falha do gateway não desfaz a OS
+    return chamado
 
 
 # ---------- Administração ----------
@@ -431,13 +444,96 @@ def concluir(chamado_id: int, dados: s.ConclusaoIn, db: DB, t: Agora, u: Usuario
 def admin_tecnico(tecnico_id: int, dados: s.AdminTecnicoIn, db: DB, u: Usuario):
     auth.exigir_admin(u)
     tecnico = sv.obter(db, m.Tecnico, tecnico_id)
-    tecnico.parceiro_ancora = dados.parceiro_ancora
+    if dados.parceiro_ancora is not None:
+        tecnico.parceiro_ancora = dados.parceiro_ancora
+    if dados.carteira_id is not None:
+        tecnico.carteira_id = dados.carteira_id.strip() or None
     db.commit()
     return tecnico
 
 
-@app.post("/escrow/liberar", response_model=list[s.PagamentoOut], tags=["admin"])
-def liberar_escrow(db: DB, t: Agora, u: Usuario):
-    """Rodar diariamente (cron): libera retenções cujo prazo de garantia venceu."""
+@app.post("/escrow/liberar", response_model=s.EscrowOut, tags=["admin"])
+def liberar_escrow(db: DB, t: Agora, u: Usuario, gw: GW):
+    """Rodar diariamente (cron): libera retenções vencidas e faz as transferências pendentes do escrow."""
     auth.exigir_admin(u)
-    return sv.liberar_escrow(db, t)
+    resultado = {"liberados": sv.liberar_escrow(db, t)}
+    if gw is not None:
+        resultado |= financeiro.movimentar_escrow(db, gw)
+    return resultado
+
+
+# ---------- Cobranças ----------
+
+def _cobranca(c: m.Cobranca) -> dict:
+    return s.CobrancaOut.model_validate(c).model_dump() | {"chamados": [p.chamado_id for p in c.pagamentos]}
+
+
+def _exigir_gateway(gw):
+    if gw is None:
+        raise sv.RegraNegocio("Gateway de pagamento não configurado", 503)
+    return gw
+
+
+@app.get("/clientes/{cliente_id}/cobrancas", response_model=list[s.CobrancaOut], tags=["cliente"])
+def cobrancas_cliente(cliente_id: int, db: DB, u: Usuario):
+    auth.exigir_cliente(u, cliente_id)
+    cobrancas = db.query(m.Cobranca).filter_by(cliente_id=cliente_id).order_by(m.Cobranca.criada_em.desc()).all()
+    return [_cobranca(c) for c in cobrancas]
+
+
+@app.get("/admin/cobrancas", response_model=list[s.CobrancaOut], tags=["admin"])
+def cobrancas_admin(db: DB, u: Usuario, status: StatusCobranca | None = None):
+    auth.exigir_admin(u)
+    q = db.query(m.Cobranca)
+    if status:
+        q = q.filter_by(status=status)
+    return [_cobranca(c) for c in q.order_by(m.Cobranca.criada_em.desc()).all()]
+
+
+@app.post("/admin/cobrancas/fechar-mes", response_model=s.CobrancaOut, status_code=201, tags=["admin"])
+def fechar_mes(dados: s.FecharMesIn, db: DB, t: Agora, u: Usuario, gw: GW):
+    """Fatura consolidada: uma cobrança com todas as OS do mês, split por técnico."""
+    auth.exigir_admin(u)
+    ano, mes = map(int, dados.mes.split("-"))
+    return _cobranca(financeiro.fechar_mes(db, _exigir_gateway(gw), dados.cliente_id, ano, mes, t))
+
+
+@app.post("/admin/cobrancas/{cobranca_id}/reenviar", response_model=s.CobrancaOut, tags=["admin"])
+def reenviar(cobranca_id: int, db: DB, u: Usuario, gw: GW):
+    auth.exigir_admin(u)
+    return _cobranca(financeiro.enviar(db, _exigir_gateway(gw), sv.obter(db, m.Cobranca, cobranca_id)))
+
+
+@app.post("/tecnicos/{tecnico_id}/conta-recebimento", response_model=s.TecnicoOut, tags=["tecnico"])
+def criar_conta_recebimento(tecnico_id: int, dados: s.ContaRecebimentoIn, db: DB, u: Usuario, gw: GW):
+    """Abre a subconta do técnico no gateway, onde ele recebe o split de cada OS."""
+    auth.exigir_proprio_tecnico(u, tecnico_id)
+    tecnico = sv.obter(db, m.Tecnico, tecnico_id)
+    if tecnico.carteira_id:
+        raise sv.RegraNegocio("Conta de recebimento já cadastrada")
+    email = db.query(m.Usuario.email).filter_by(tecnico_id=tecnico.id).scalar()
+    try:
+        tecnico.carteira_id = _exigir_gateway(gw).criar_subconta(gateway.DadosSubconta(
+            nome=tecnico.nome, email=email, cnpj=tecnico.cnpj, **dados.model_dump()))
+    except gateway.ErroGateway as e:
+        raise sv.RegraNegocio(str(e), 502) from e
+    db.commit()
+    return tecnico
+
+
+@app.post("/webhooks/asaas", tags=["financeiro"])
+async def webhook_asaas(request: Request, db: DB, t: Agora, gw: GW):
+    """Notificações de pagamento do Asaas. Responde 200 a eventos que não interessam."""
+    gw = _exigir_gateway(gw)
+    try:
+        corpo = await request.json()
+    except ValueError:
+        raise sv.RegraNegocio("Corpo inválido", 400)
+    try:
+        evento = gw.ler_webhook({k.lower(): v for k, v in request.headers.items()}, corpo)
+    except PermissionError:
+        raise sv.RegraNegocio("Token do webhook inválido", 401)
+    if evento is None:
+        return {"ok": True, "ignorado": True}
+    cobranca = financeiro.aplicar_evento(db, evento, t)
+    return {"ok": True, "cobranca_id": cobranca.id if cobranca else None}

@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from . import gateway
 from . import models as m
 from .domain import compliance, matching, payments, pricing
 from .domain.enums import Categoria, StatusChamado, StatusEscrow, TipoEvidencia
@@ -35,7 +36,10 @@ def obter(session: Session, modelo, id_: int):
 
 def pendencias_tecnico(tecnico: m.Tecnico, categoria: Categoria, hoje: date) -> list[str]:
     certs = [compliance.CertificacaoValida(c.tipo, c.validade) for c in tecnico.certificacoes]
-    return compliance.pendencias(tecnico.cnpj, certs, categoria, hoje)
+    faltas = compliance.pendencias(tecnico.cnpj, certs, categoria, hoje)
+    if gateway.configurado() and not tecnico.carteira_id:
+        faltas.append("Conta de recebimento não cadastrada")
+    return faltas
 
 
 def categorias_homologadas(tecnico: m.Tecnico, hoje: date) -> frozenset[Categoria]:

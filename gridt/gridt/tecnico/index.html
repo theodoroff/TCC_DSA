@@ -472,6 +472,22 @@ async function renderPerfil() {
     el.innerHTML = `
       <h2>${esc(S.eu.nome)}</h2><p class="small muted" style="margin:0 0 16px">${esc(S.eu.email)}</p>
       <div class="card"><div class="small muted">Recebido em serviços concluídos</div><div class="ganho">${brl(ganhos)}</div></div>
+      <h3 style="margin:20px 0 8px">Conta de recebimento</h3>
+      ${S.tecnico?.carteira_id
+        ? `<div class="card"><span class="badge b-good">Ativa</span><p class="small muted" style="margin:8px 0 0">Seus pagamentos caem automaticamente nesta conta a cada serviço pago pelo cliente.</p></div>`
+        : `<form id="f-conta" class="card">
+            <p class="small muted" style="margin:0 0 12px">Abrimos uma conta digital no seu CNPJ para receber cada serviço direto, sem esperar repasse. Você recebe o acesso por e-mail.</p>
+            <div class="field"><label for="co-tipo">Tipo de empresa</label><select id="co-tipo"><option value="MEI">MEI</option><option value="LIMITED">Ltda / SLU</option><option value="INDIVIDUAL">Empresário individual</option></select></div>
+            <div class="field"><label for="co-cel">Celular</label><input id="co-cel" type="tel" inputmode="tel" required placeholder="11 99999-0000"></div>
+            <div class="field"><label for="co-fat">Faturamento mensal aproximado (R$)</label><input id="co-fat" type="number" min="1" step="any" inputmode="numeric" required></div>
+            <div class="field"><label for="co-cep">CEP</label><input id="co-cep" inputmode="numeric" required placeholder="01310-100"></div>
+            <div class="field"><label for="co-end">Endereço</label><input id="co-end" required></div>
+            <div style="display:grid;grid-template-columns:1fr 2fr;gap:8px">
+              <div class="field"><label for="co-num">Número</label><input id="co-num" required></div>
+              <div class="field"><label for="co-bai">Bairro</label><input id="co-bai" required></div>
+            </div>
+            <button class="btn primary block">Abrir conta de recebimento</button>
+          </form>`}
       <h3 style="margin:20px 0 8px">Homologação</h3>
       ${comp.map((x) => `<div class="card">
         <div style="display:flex;justify-content:space-between;gap:8px"><strong>${CAT[x.categoria]}</strong>
@@ -497,6 +513,18 @@ async function renderPerfil() {
         await api(`/tecnicos/${S.eu.tecnico_id}/certificacoes`, { method: "POST", body: { tipo: $("#ce-tipo").value, numero: $("#ce-num").value, validade: $("#ce-val").value } });
         toast("Certificação adicionada."); renderPerfil();
       } catch (err) { toast(err.message, "err"); }
+    });
+    $("#f-conta")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const b = e.target.querySelector("button"); b.disabled = true;
+      try {
+        S.tecnico = await api(`/tecnicos/${S.eu.tecnico_id}/conta-recebimento`, { method: "POST", body: {
+          tipo_empresa: $("#co-tipo").value, celular: $("#co-cel").value.replace(/\D/g, ""),
+          faturamento_mensal_centavos: Math.round(+$("#co-fat").value * 100), cep: $("#co-cep").value,
+          endereco: $("#co-end").value, numero: $("#co-num").value, bairro: $("#co-bai").value } });
+        toast("Conta de recebimento aberta. Confira seu e-mail para acessar.");
+        renderPerfil();
+      } catch (err) { toast(err.message, "err", 6000); b.disabled = false; }
     });
     $("#b-sair").addEventListener("click", sair);
   } catch (e) { el.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; }

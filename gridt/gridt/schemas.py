@@ -9,6 +9,7 @@ from .domain.enums import (
     Certificacao,
     Complexidade,
     StatusChamado,
+    StatusCobranca,
     StatusEscrow,
     TipoEvidencia,
     Urgencia,
@@ -112,6 +113,7 @@ class TecnicoOut(Saida):
     nome: str
     categorias: list[Categoria]
     parceiro_ancora: bool
+    carteira_id: str | None
     disponivel: bool
     lat: float | None
     lng: float | None
@@ -289,7 +291,8 @@ class LoginOut(BaseModel):
 
 
 class AdminTecnicoIn(BaseModel):
-    parceiro_ancora: bool
+    parceiro_ancora: bool | None = None
+    carteira_id: str | None = Field(None, description="walletId de uma conta Asaas que o técnico já tenha")
 
 
 class CotacaoOut(BaseModel):
@@ -299,3 +302,39 @@ class CotacaoOut(BaseModel):
     tecnicos_disponiveis: int
     distancia_km_mais_proximo: float | None
     precisa_aprovacao: bool
+
+
+class CobrancaOut(Saida):
+    id: int
+    cliente_id: int
+    referencia: str
+    descricao: str
+    valor_centavos: int
+    vencimento: date
+    status: StatusCobranca
+    link_pagamento: str | None
+    erro: str | None
+    criada_em: datetime
+    paga_em: datetime | None
+    chamados: list[int] = []
+
+
+class FecharMesIn(BaseModel):
+    cliente_id: int
+    mes: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="AAAA-MM")
+
+
+class ContaRecebimentoIn(BaseModel):
+    tipo_empresa: Literal["MEI", "LIMITED", "INDIVIDUAL", "ASSOCIATION"] = "MEI"
+    celular: str = Field(min_length=10)
+    faturamento_mensal_centavos: int = Field(gt=0)
+    endereco: str
+    numero: str
+    bairro: str
+    cep: str = Field(pattern=r"^\d{5}-?\d{3}$")
+
+
+class EscrowOut(BaseModel):
+    liberados: list[PagamentoOut]
+    transferencias_feitas: int = 0
+    transferencias_com_erro: int = 0
